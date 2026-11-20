@@ -77,6 +77,12 @@ printers, and nothing leaves your network unless you turn remote access on.
 
 ---
 
+### 2.47.12 - two new house rules: prime tower off, and idle temperature
+
+- **Prime tower, on or off for every file.** Settings, House rules, Prime tower has a new rule that turns the prime tower off (or on) in every file the AI tunes. Off saves filament and time on every color swap. The tradeoff is real: the first lines after each swap and any ooze from a parked nozzle now land on the part instead of on the tower, so it suits prints where a stray speck won't show. With the tower off, the prime volume, rib length and tower brim rules simply have no tower to act on. Blank keeps each file's own tower.
+- **Idle temperature.** A second new rule sets the temperature a parked toolhead holds while another one prints, for every filament in the file. Set it to your printing temperature (220 °C on the author's farm) and a parked head no longer cools down and heats back up at every swap, which saves the wait. A hot parked nozzle can ooze a little more, which is the other half of the same tradeoff. Blank keeps each file's own, and 0 lets Orca cool parked heads by its usual standby drop.
+- **The AI is told.** When either rule is on, the AI knows the shop sets it and won't suggest it. Both rules start off, like every other house rule, and flexi models and painted supports are protected as before. (Best practice: try a rule like this by hand on a few prints first, as the author did here, and only make it farm-wide once you have seen the results.)
+
 ### 2.47.11 - a tidier House rules card, and downloads that build again
 
 - **Every box lines up.** In Settings, House rules, every box now ends at the same right edge, on a computer and on a phone. The unit (mm, %, loops, layers, mm/s) sits inside its box instead of beside it, so a longer unit no longer makes its box shorter, and the dropdowns line up with the rest.

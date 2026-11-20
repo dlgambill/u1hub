@@ -4932,6 +4932,25 @@ async function stopHub() {
         ok(rs.status === 200 && rs.body.house.force.skirt_loops === "2" && rs.body.house.force.wall_loops === "3", "2.47.10: the older settings route takes forced rules too (older pages and scripts keep working)", rs.body && rs.body.house.force);
         rs = await jpost("/api/models/house", { pretuneDailyMax: 25, flexiDesigners: "", housePattern: "gyroid", houseForce: Object.fromEntries(TT.HOUSE_FORCE.map(r => [r.key, ""])) });
         ok(rs.status === 200 && Object.keys(rs.body.house.force).length === 0 && rs.body.house.pattern === "gyroid" && rs.body.pretune.max === 25, "2.47.10: blank turns every forced rule off again", rs.body && rs.body.house.force);
+        // 2.47.12: the prime tower and idle temperature rules
+        console.log("\n== 2.47.12: prime tower and idle temperature routes ==");
+        hg = await jget("/api/models/house");
+        ok(hg.status === 200 && hg.body.house.primeTower === null && hg.body.house.idleTemp === null, "2.47.12: both new rules read as off until set", hg.body && hg.body.house);
+        rs = await jpost("/api/models/house", { housePrimeTower: "0", houseIdleTemp: "220 °C" });
+        ok(rs.status === 200 && rs.body.house.primeTower === "0" && rs.body.house.idleTemp === 220 && rs.body.house.infill === 12 && rs.body.house.pattern === "gyroid",
+          "2.47.12: the card saves tower off and idle 220 and leaves the other rules alone", rs.body && rs.body.house);
+        const bad12 = [[{ housePrimeTower: "sometimes" }, /prime tower rule should be Off or On/], [{ houseIdleTemp: "220.5" }, /idle temperature should be a whole number from 0 to 300/],
+          [{ houseIdleTemp: "400" }, /idle temperature should be/], [{ houseIdleTemp: "-5" }, /idle temperature should be/], [{ houseIdleTemp: "hot" }, /idle temperature should be/]];
+        for (const [body, re] of bad12) {
+          const rb = await jpost("/api/models/house", body);
+          ok(rb.status === 400 && re.test(rb.body.error || ""), "2.47.12: the route refuses " + JSON.stringify(body) + " with the reason", rb.body);
+        }
+        hg = await jget("/api/models/house");
+        ok(hg.body.house.primeTower === "0" && hg.body.house.idleTemp === 220, "2.47.12: a refused save leaves both rules as they were", hg.body.house);
+        rs = await jpost("/api/models/settings", { housePrimeTower: "On" });
+        ok(rs.status === 200 && rs.body.house.primeTower === "1" && rs.body.house.idleTemp === 220, "2.47.12: the older settings route takes them too", rs.body && rs.body.house);
+        rs = await jpost("/api/models/house", { housePrimeTower: "", houseIdleTemp: "" });
+        ok(rs.status === 200 && rs.body.house.primeTower === null && rs.body.house.idleTemp === null, "2.47.12: blank turns both off again", rs.body && rs.body.house);
       }
       const relB = "Harness/Tune Me/tune me.3mf";
       const absB = path.join(mroot, relB);
@@ -6340,6 +6359,62 @@ async function stopHub() {
     ok(!labels.some(l => /^macos-1[34]$/.test(l)) && labels.includes("macos-15") && labels.includes("macos-15-intel"),
       "2.47.11: release.yml builds on current mac runners (macos-15 arm64, macos-15-intel), none GitHub has retired", labels);
     ok(/build-intel:[\s\S]*?needs: release[\s\S]*?continue-on-error: true/.test(rel), "2.47.11: the Intel mac build still runs after publish and can never block it");
+  }
+
+  console.log("\n== 2.47.12 ==");
+  {
+    // Danny's hand-sliced test files (2026-11-19, Snapmaker Orca 2.4.1): Walleye Keychain,
+    // Cowboy Dachshund Head, Frankenstein - enable_prime_tower = 0 and idle_temperature = 220
+    // on every filament (ooze_prevention 1, standby delta -150 left alone).
+    const T = require(path.join(REPO, "modules", "tuning.js"));
+    const amod = require(path.join(REPO, "modules", "advisor.js"));
+    const { zipRead, zipEntryContent } = require(path.join(REPO, "modules", "slicing.js"));
+    const H0 = T.houseConf({});
+    ok(T.HOUSE.primeTower === null && T.HOUSE.idleTemp === null && H0.primeTower === null && H0.idleTemp === null, "2.47.12: a new farm starts with the prime tower and idle temperature rules off", H0);
+    const nf = { flexi: { flexi: false }, supportPaint: 0, structural: { is: false } };
+    const ai = [{ key: "wall_loops", value: "3" }, { key: "enable_prime_tower", value: "1" }, { key: "idle_temperature", value: "150" }];
+    let h = T.houseRules({ enable_prime_tower: "1" }, ai, { ...nf, rules: H0 });
+    ok(JSON.stringify(h.settings) === JSON.stringify(ai) && !h.notes.length && amod.modelSystem(H0) === amod.MODEL_SYSTEM && !/idle_temperature|enable_prime_tower/.test(amod.MODEL_SYSTEM),
+      "2.47.12: with both rules off, the AI's rows go through and the AI is told nothing new", h);
+    ok(T.houseConf({ house: { primeTower: "off" } }).primeTower === "0" && T.houseConf({ house: { primeTower: 1 } }).primeTower === "1" && T.houseConf({ house: { primeTower: "maybe" } }).primeTower === null &&
+       T.houseConf({ house: { idleTemp: 220 } }).idleTemp === 220 && T.houseConf({ house: { idleTemp: "220.5" } }).idleTemp === null && T.houseConf({ house: { idleTemp: 400 } }).idleTemp === null && T.houseConf({ house: { idleTemp: 0 } }).idleTemp === 0,
+      "2.47.12: the rules read as Orca's own values; anything out of range or not a whole degree is off");
+    // tower off: written as 0, and the prime size rules do not apply
+    const RT = T.houseConf({ house: { primeTower: "0", primeVolume: 20, ribLength: 4, towerBrim: 3 } });
+    h = T.houseRules({ enable_prime_tower: "1", wipe_tower_wall_type: "rib" }, [{ key: "enable_prime_tower", value: "1" }, { key: "prime_volume", value: "45" }], { ...nf, rules: RT });
+    const tw = h.settings.filter(x => x.key === "enable_prime_tower");
+    ok(tw.length === 1 && tw[0].set === "0" && !h.settings.some(x => ["prime_volume", "wipe_tower_extra_rib_length", "prime_tower_brim_width"].includes(x.key)) &&
+       h.notes.some(n => n.key === "enable_prime_tower" && /prime tower is always off/.test(n.reason)),
+      "2.47.12: tower off replaces the AI's tower (with the reason) and the prime volume, rib and tower brim rules have no tower to act on", h);
+    h = T.houseRules({ enable_prime_tower: "0" }, [], { ...nf, rules: T.houseConf({ house: { primeTower: "1", primeVolume: 20 } }) });
+    ok(h.settings.find(x => x.key === "enable_prime_tower").set === "1" && h.settings.find(x => x.key === "prime_volume").set === "20", "2.47.12: tower on turns it on, and then the size rules apply", h.settings);
+    // idle: every filament slot, mixed materials too, listed for Orca
+    const RI = T.houseConf({ house: { idleTemp: 220 } });
+    const mixed = { filament_type: ["PLA", "PETG", "PLA", "PLA", "PLA", "PLA"], filament_settings_id: ["a", "b", "c", "d", "e", "f"], idle_temperature: ["0", "0", "0", "0"], different_settings_to_system: ["", "", "", "", "", "", "", ""] };   // process, 6 filaments, printer
+    h = T.houseRules(mixed, [{ key: "idle_temperature", value: "100" }], { ...nf, rules: RI });
+    const ap = T.applyTuning(mixed, h.settings);
+    ok(ap.ps.idle_temperature.length === 6 && ap.ps.idle_temperature.every(v => v === "220") && ap.ps.different_settings_to_system.slice(1, 7).every(s => s.split(";").includes("idle_temperature")) &&
+       ap.ps.different_settings_to_system[0] === "" && h.notes.some(n => n.key === "idle_temperature" && /parked heads hold 220/.test(n.reason)),
+      "2.47.12: idle 220 is written for every filament (mixed materials too) and listed for each in different_settings_to_system", ap.ps);
+    const z = T.tuneBuffer(fs.readFileSync(path.join(REPO, "test", "fixtures", "cube-u1.3mf")), [{ key: "wall_loops", value: "3" }], { ...nf, rules: T.houseConf({ house: { primeTower: "0", idleTemp: 220 } }) });
+    const zps = JSON.parse(zipEntryContent(zipRead(z.buffer).find(x => x.name === "Metadata/project_settings.config")).toString());
+    ok(zps.enable_prime_tower === "0" && zps.idle_temperature.join() === "220,220,220,220" && /enable_prime_tower/.test(zps.different_settings_to_system[0]) &&
+       zps.different_settings_to_system.slice(1, 5).every(s => s.split(";").includes("idle_temperature") && s.split(";").includes("hot_plate_temp")) && zps.different_settings_to_system.length === 6 && zps.wall_loops === "3",
+      "2.47.12: tuneBuffer writes tower off and idle 220 on all four slots, keeps each slot's other edits, and Snapmaker Orca sees both as changes", { tower: zps.enable_prime_tower, idle: zps.idle_temperature, diff: zps.different_settings_to_system });
+    // the protections still hold with the new rules on
+    h = T.houseRules({ enable_support: "1" }, [{ key: "enable_support", value: "0" }], { flexi: { flexi: true, why: "t" }, supportPaint: 30, structural: { is: false }, rules: T.houseConf({ house: { primeTower: "0", idleTemp: 220 } }) });
+    ok(!h.settings.some(x => x.key === "enable_support") && h.settings.some(x => x.key === "idle_temperature"), "2.47.12: a flexi keeps its supports with the new rules on", h);
+    const sys = amod.modelSystem(T.houseConf({ house: { primeTower: "0", idleTemp: 220, primeVolume: 20 } }));
+    ok(/prime tower is always off \(enable_prime_tower 0\)/.test(sys) && /Parked heads hold 220 °C .*idle_temperature 220/.test(sys) && !/prime tower's size is set by the shop/.test(sys),
+      "2.47.12: the AI is told both are the shop's, so it does not suggest them");
+    // the card
+    const mui = fs.readFileSync(path.join(REPO, "public", "modules", "models-ui.js"), "utf8");
+    const card = mui.slice(mui.indexOf("// ---- 2.47.10: House rules, a card in Settings"), mui.indexOf('window.HubModules.register("models"'));
+    ok(/\["hrTower", "Prime tower", "Prime tower", "enable_prime_tower", "", "Off saves filament and time, but the first lines after each swap and ooze from parked nozzles land on the part/.test(card) && /"housePrimeTower", "primeTower"\]/.test(card) &&
+       /hrSelect\("hrTower", \["0", "1"\], \{ "0": "Off", "1": "On" \}\)/.test(card) &&
+       /\["hrIdle", "Prime tower", "Idle temperature", "idle_temperature", "°C",/.test(card) && /"houseIdleTemp", "idleTemp"\]/.test(card) &&
+       card.indexOf('"hrTower"') < card.indexOf('"hrPrime"') && !card.includes("—"),
+      "2.47.12: the House rules card has a Prime tower row (not set / Off / On, first in its group) and an Idle temperature row (°C), no em dash");
   }
 
   console.log("\n== 2.47.7: Dispatch counts a near-match roll as loaded ==");

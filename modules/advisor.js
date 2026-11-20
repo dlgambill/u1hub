@@ -125,10 +125,14 @@ function houseLine(R) {
   const floor = R.minLayer != null ? " Layer height is never below " + R.minLayer + " mm." : "";
   // 2.47.5: the prime tower's size is the shop's when it set one
   const pt = [R.primeVolume != null ? "prime volume " + R.primeVolume + " mm3" : null, R.ribLength != null ? "rib length " + R.ribLength + " mm" : null, R.towerBrim != null ? "tower brim " + R.towerBrim + " mm" : null].filter(Boolean);
-  const tower = pt.length ? " The prime tower's size is set by the shop (" + pt.join(", ") + ") - do not suggest prime tower size changes." : "";
+  const tower = (R.primeTower === "0" ? " The prime tower is always off (enable_prime_tower 0) - do not suggest turning it on or changing its size."
+    : (R.primeTower === "1" ? " The prime tower is always on (enable_prime_tower 1) - do not suggest turning it off." : "")) +
+    (R.primeTower !== "0" && pt.length ? " The prime tower's size is set by the shop (" + pt.join(", ") + ") - do not suggest prime tower size changes." : "");
+  // 2.47.12: what a parked head holds while another prints is the shop's
+  const idle = R.idleTemp != null ? " Parked heads hold " + R.idleTemp + " °C while another head prints (idle_temperature " + R.idleTemp + ") - do not suggest idle or standby temperatures." : "";
   // 2.47.8: the brim's shape and gap are the shop's; the AI decides whether and how wide
   const brim = R.brimGap != null ? " A brim, when a part needs one, is always outer only (brim_type outer_only) with a " + R.brimGap + " mm gap (brim_object_gap) - decide only whether a brim is needed and its width." : "";
-  return "HOUSE RULES (the shop's own, enforced after you answer - work inside them): " + infill + floor + tower + brim + forced +
+  return "HOUSE RULES (the shop's own, enforced after you answer - work inside them): " + infill + floor + tower + idle + brim + forced +
     " On flexi or articulated models, support settings stay exactly as the designer set them - do not suggest support changes for those (supports grow into the joint gaps and fuse them). Supports the designer painted stay on. When an area of a non-flexi model needs support the designer did not give it, say where in \"watch\" (e.g. \"wing tips overhang - paint supports there\").";
 }
 function modelSystem(R) { return MODEL_SYSTEM_PARTS.map(p => p === "@HOUSE" ? houseLine(R) : p).join("\n"); }
@@ -573,6 +577,9 @@ function register(ctx) {
       // the key only when there are some - a farm whose rules did not change
       // keeps its saved answers.
       const sigR = { ...hrules }; if (!Object.keys(sigR.force || {}).length) delete sigR.force;
+      // 2.47.12: likewise the tower and idle rules join the key only when on
+      if (sigR.primeTower == null) delete sigR.primeTower;
+      if (sigR.idleTemp == null) delete sigR.idleTemp;
       const ruleSig = JSON.stringify(sigR) === RULES_247 ? "" : "\nhouse " + JSON.stringify(sigR);
       const keyText = lines.join("\n") + "\n" + pb.filter(l => !/^  bed now|^TARGET PRINTER/.test(l)).join("\n") + "\n" + c.model + (g.thumb ? "\n" + g.thumb.name : "") + "\nprompt v2.47" + ruleSig;
       const ckey = crypto.createHash("sha1").update(keyText).digest("hex");

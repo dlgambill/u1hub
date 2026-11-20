@@ -3,7 +3,7 @@
 // and pushes the chosen file to the chosen printer via Moonraker (server-side,
 // so no browser CORS headaches).
 
-const VERSION = "2.47.11";
+const VERSION = "2.47.12";
 
 const fs = require("fs");
 const http = require("http");

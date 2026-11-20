@@ -1039,10 +1039,13 @@
     ["hrInfill", "Walls & infill", "Infill", "sparse_infill_density", "%", "Every file gets this infill, unless the AI calls the part structural and says why - then it may go higher, never lower.", "houseInfill", "infill"],
     ["hrPattern", "Walls & infill", "Infill pattern", "sparse_infill_pattern", "", "Every file's infill uses this pattern.", "housePattern", "pattern"],
     ["hrBrimGap", "Brim & adhesion", "Brim gap", "brim_object_gap", "mm", "When a part has a brim, it is outer only and this far from the part.", "houseBrimGap", "brimGap"],
+    // 2.47.12: the tower itself, then its size, then what parked heads hold
+    ["hrTower", "Prime tower", "Prime tower", "enable_prime_tower", "", "Off saves filament and time, but the first lines after each swap and ooze from parked nozzles land on the part (the size rules below then do nothing).", "housePrimeTower", "primeTower"],
     ["hrPrime", "Prime tower", "Prime volume", "prime_volume", "mm3", "How much filament is purged into the prime tower at each tool change.", "housePrimeVolume", "primeVolume"],
     ["hrRib", "Prime tower", "Rib length", "wipe_tower_extra_rib_length", "mm", "How far the prime tower's rib walls reach out.", "houseRibLength", "ribLength"],
     ["hrTBrim", "Prime tower", "Tower brim", "prime_tower_brim_width", "mm", "The brim around the prime tower."
-      , "houseTowerBrim", "towerBrim"]
+      , "houseTowerBrim", "towerBrim"],
+    ["hrIdle", "Prime tower", "Idle temperature", "idle_temperature", "°C", "What a parked head holds while another prints, for every filament. Match the printing temperature to skip the cool-down and reheat at each swap. 0 uses Orca's standby drop. (0 to 300 °C)", "houseIdleTemp", "idleTemp"]
   ];
   let HR = null, HRSTATE = null;
   function hrStyle() {
@@ -1091,7 +1094,9 @@
     const byGroup = g => {
       let h = "";
       for (const sp of HR_SPECIAL.filter(x => x[1] === g)) {
-        const input = sp[0] === "hrPattern" ? hrSelect("hrPattern", house.patterns || [], null) : hrText(sp[0], sp[4]);
+        const input = sp[0] === "hrPattern" ? hrSelect("hrPattern", house.patterns || [], null)
+          : sp[0] === "hrTower" ? hrSelect("hrTower", ["0", "1"], { "0": "Off", "1": "On" })   // 2.47.12
+          : hrText(sp[0], sp[4]);
         h += hrRow(sp[2], sp[3], input, sp[5], sp[0]);
       }
       if (g === "Supports") {

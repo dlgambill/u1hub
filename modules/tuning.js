@@ -71,7 +71,10 @@ const TUNE = {
   cool_plate_temp:            Object.assign(num(0, 120, { int: true }), { filament: true }),
   fan_min_speed:              Object.assign(num(0, 100, { int: true }), { filament: true }),
   fan_max_speed:              Object.assign(num(0, 100, { int: true }), { filament: true }),
-  slow_down_layer_time:       Object.assign(num(0, 60, { int: true }), { filament: true })
+  slow_down_layer_time:       Object.assign(num(0, 60, { int: true }), { filament: true }),
+  // 2.47.12: shop rule - the temperature a parked head holds while another
+  // prints (Orca: 0 = cool by standby_temperature_delta instead)
+  idle_temperature:           Object.assign(num(0, 300, { int: true }), { filament: true })
 };
 
 // Words people (and models) use for on/off.
@@ -158,13 +161,17 @@ function applyTuning(ps, settings) {
     // written anyway and counted ("support angle 30 -> 30"), so the card
     // overstated what was tuned and Orca marked untouched settings as edited.
     const curVals = asArr(out[key]).map(v => String(v));
-    if (curVals.length && curVals.every(v => v === n.value)) { skipped.push({ key, value: shown, reason: "already " + n.value + " in the file" }); continue; }
+    if (curVals.length && curVals.every(v => v === n.value) && !(row.allSlots && curVals.length < nFil)) { skipped.push({ key, value: shown, reason: "already " + n.value + " in the file" }); continue; }
     if (rule.filament) {
-      if (!oneMaterial) { skipped.push({ key, value: shown, reason: "the slots hold different materials; set it per filament in Orca" }); continue; }
+      // 2.47.12: a house row marked allSlots (the idle temperature) is one
+      // number for every head whatever it holds, so mixed materials do not
+      // stop it, and it covers every filament the project defines.
+      const all = !!(row && row.allSlots);
+      if (!oneMaterial && !all) { skipped.push({ key, value: shown, reason: "the slots hold different materials; set it per filament in Orca" }); continue; }
       const cur = asArr(out[key]);
       // Same length the project already has: Orca reads these per filament,
       // and a list longer than its siblings is not something it writes itself.
-      const slots = cur.length || nFil;
+      const slots = all ? Math.max(cur.length, nFil) : (cur.length || nFil);
       const before = cur.length ? cur.join(";") : null;
       out[key] = Array(slots).fill(n.value);
       filIdx.forEach(i => addDiff(i, key));
@@ -209,7 +216,11 @@ function applyTuning(ps, settings) {
 // A new farm's files are tuned on the AI's word and the file's own values
 // until the farm sets its rules in Settings > House rules. The infill pattern
 // is its own rule now (it used to ride along with the infill rule).
-const HOUSE = { infill: null, infillPct: null, pattern: null, minLayer: null, primeVolume: null, ribLength: null, towerBrim: null, brimGap: null, force: {} };
+// 2.47.12: primeTower ("0" forces the tower off, "1" on) and idleTemp (the
+// temperature parked heads hold, written for every filament) - both OFF by
+// default. Danny, 2026-11-19: tower off and idle 220, same as printing, so a
+// parked head never cools down and reheats.
+const HOUSE = { infill: null, infillPct: null, pattern: null, minLayer: null, primeVolume: null, ribLength: null, towerBrim: null, brimGap: null, primeTower: null, idleTemp: null, force: {} };
 const FLEXI_DESIGNERS = [];
 const PATTERNS = TUNE.sparse_infill_pattern.vals;
 
@@ -221,7 +232,10 @@ const PATTERNS = TUNE.sparse_infill_pattern.vals;
 // write one value over mixed materials anyway), enable_prime_tower (forcing it
 // off ruins a multicolor print, forcing it on wastes filament on one color),
 // and the keys that already have their own rule (infill density and pattern,
-// prime volume, rib length, tower brim, brim gap).
+// prime volume, rib length, tower brim, brim gap). 2.47.12: enable_prime_tower
+// and idle_temperature got their own rules (primeTower, idleTemp) once Danny
+// had printed tower-off and idle-220 files by hand; they are special rules,
+// not forced ones, because the idle temperature must cover every filament.
 // The special cases still hold: on a flexi the support rules are not applied,
 // and supports the designer painted are never switched off.
 const HOUSE_FORCE = [
@@ -289,7 +303,12 @@ function houseConf(models) {
   const offOr = (v, lo, hi) => { const n = numOrOff(v, null, lo, hi); return n; };
   const primeVolume = offOr(h.primeVolume, 1, 150), ribLength = offOr(h.ribLength, 0, 50), towerBrim = offOr(h.towerBrim, 0, 20);
   const brimGap = offOr(h.brimGap, 0, 2);   // 2.47.8
-  return { infillPct, infill: infillPct == null ? null : infillPct + "%", pattern, minLayer, primeVolume, ribLength, towerBrim, brimGap, force };
+  // 2.47.12: blank, null or anything else = off
+  const tw = h.primeTower == null || String(h.primeTower).trim() === "" ? null : normalize("enable_prime_tower", h.primeTower);
+  const primeTower = tw && !tw.error ? tw.value : null;
+  const it = h.idleTemp == null || String(h.idleTemp).trim() === "" ? null : normalize("idle_temperature", h.idleTemp);
+  const idleTemp = it && !it.error ? Number(it.value) : null;
+  return { infillPct, infill: infillPct == null ? null : infillPct + "%", pattern, minLayer, primeVolume, ribLength, towerBrim, brimGap, primeTower, idleTemp, force };
 }
 // The flexi designer list from config.json models (one name per entry).
 function flexiList(models) {
@@ -350,7 +369,35 @@ function primeRules(ps, R, res) {
 }
 function houseRules(ps, settings, h) {
   const R = (h && h.rules) || HOUSE;
-  return brimRules(ps, R, primeRules(ps, R, forceRules(ps, R, h || {}, houseRulesCore(ps, settings, h))));
+  return idleRules(R, brimRules(ps, R, primeRules(ps, R, towerRules(R, forceRules(ps, R, h || {}, houseRulesCore(ps, settings, h))))));
+}
+// 2.47.12: the prime tower itself, when the shop set it. Replaces the AI's
+// enable_prime_tower row and runs before primeRules, so with the tower off
+// the prime volume, rib length and tower brim rules have no tower to act on.
+// Off means the first lines after each swap and a parked nozzle's ooze land
+// on the part - the shop's tradeoff for the filament and time saved.
+function towerRules(R, res) {
+  if (R.primeTower == null) return res;
+  const settings = [];
+  for (const row of res.settings) {
+    if (row.key === "enable_prime_tower") { res.notes.push({ key: row.key, value: row.value != null ? String(row.value) : "", reason: "house rule: the prime tower is always " + (R.primeTower === "1" ? "on" : "off") }); continue; }
+    settings.push(row);
+  }
+  settings.push({ key: "enable_prime_tower", label: "Prime tower (house)", value: R.primeTower === "1" ? "On" : "Off", set: R.primeTower, why: "house rule" });
+  return { settings, notes: res.notes };
+}
+// 2.47.12: the idle temperature parked heads hold, one number for every
+// filament the project defines (allSlots: applyTuning writes it over mixed
+// materials too and lists it as changed for every filament).
+function idleRules(R, res) {
+  if (R.idleTemp == null) return res;
+  const settings = [];
+  for (const row of res.settings) {
+    if (row.key === "idle_temperature") { res.notes.push({ key: row.key, value: row.value != null ? String(row.value) : "", reason: "house rule: parked heads hold " + R.idleTemp + " °C" }); continue; }
+    settings.push(row);
+  }
+  settings.push({ key: "idle_temperature", label: "Idle temperature (house)", value: R.idleTemp + " °C", set: String(R.idleTemp), why: "house rule", allSlots: true });
+  return { settings, notes: res.notes };
 }
 // 2.47.10: the forced rules (Settings > House rules). Each one replaces the
 // AI's row for that key, with the reason on the card, and is written to every

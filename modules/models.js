@@ -1054,7 +1054,7 @@ function register(ctx) {
     // 2.47.1: the shop rules the AI works inside. A blank infill or minimum
     // layer turns that rule off (stored as null); the pattern must be one of
     // Orca's. The flexi designer list is one name per line (or an array).
-    if ("houseInfill" in b || "houseMinLayer" in b || "housePattern" in b || "housePrimeVolume" in b || "houseRibLength" in b || "houseTowerBrim" in b || "houseBrimGap" in b) {
+    if ("houseInfill" in b || "houseMinLayer" in b || "housePattern" in b || "housePrimeVolume" in b || "houseRibLength" in b || "houseTowerBrim" in b || "houseBrimGap" in b || "housePrimeTower" in b || "houseIdleTemp" in b) {
       const h = { ...((next.house && typeof next.house === "object") ? next.house : {}) };
       const cur0 = TUNE.houseConf(next);
       if ("houseInfill" in b) {
@@ -1087,6 +1087,20 @@ function register(ctx) {
         const n = Number(s);
         if (s && !(Number.isFinite(n) && n >= lo && n <= hi)) return { error: msg };
         h[key] = s ? n : null;
+      }
+      // 2.47.12: the prime tower itself (blank = each file's, 0 off, 1 on)
+      // and the idle temperature parked heads hold (blank = each file's).
+      if ("housePrimeTower" in b) {
+        const s = String(b.housePrimeTower == null ? "" : b.housePrimeTower).trim();
+        const n = s ? TUNE.normalize("enable_prime_tower", s) : null;
+        if (n && n.error) return { error: "The prime tower rule should be Off or On, or blank to keep each file's" };
+        h.primeTower = n ? n.value : null;
+      }
+      if ("houseIdleTemp" in b) {
+        const s = String(b.houseIdleTemp == null ? "" : b.houseIdleTemp).trim().replace(/\s*(°\s*c|°|c)$/i, "");
+        const n = s ? TUNE.normalize("idle_temperature", s) : null;
+        if (n && n.error) return { error: "The idle temperature should be a whole number from 0 to 300 °C, or blank to keep each file's" };
+        h.idleTemp = n ? Number(n.value) : null;
       }
       next.house = h; changed = true;
     }
@@ -1609,7 +1623,7 @@ function register(ctx) {
     const r = TUNE.houseConf(m);
     // 2.47.10: force (the forced rules that are on) and forceRules (every one
     // the card can set, with TUNE's range or choices) for the Settings card
-    return { infill: r.infillPct, pattern: r.pattern, minLayer: r.minLayer, primeVolume: r.primeVolume, ribLength: r.ribLength, towerBrim: r.towerBrim, brimGap: r.brimGap, flexiDesigners: TUNE.flexiList(m), patterns: TUNE.TUNE.sparse_infill_pattern.vals,
+    return { infill: r.infillPct, pattern: r.pattern, minLayer: r.minLayer, primeVolume: r.primeVolume, ribLength: r.ribLength, towerBrim: r.towerBrim, brimGap: r.brimGap, primeTower: r.primeTower, idleTemp: r.idleTemp, flexiDesigners: TUNE.flexiList(m), patterns: TUNE.TUNE.sparse_infill_pattern.vals,
       force: r.force, forceRules: TUNE.houseForceMeta() };
   }
   const today = () => new Date().toLocaleDateString("en-CA");
