@@ -4523,6 +4523,16 @@ async function stopHub() {
       // reported as not applied, never guessed or clamped.
       const T = require(path.join(REPO, "modules", "tuning.js"));
       const nz = (k, v) => T.normalize(k, v);
+  // 2.47.13: resolution and arc fitting are house rules
+  {
+    ok(nz("resolution", "0.025").value === "0.025" && nz("resolution", "0.025 mm").value === "0.025" && !!nz("resolution", "0.5").error && !!nz("resolution", "0").error,
+      "2.47.13: resolution takes 0.005-0.1 mm and refuses the rest");
+    ok(nz("enable_arc_fitting", "off").value === "0" && nz("enable_arc_fitting", "on").value === "1", "2.47.13: arc fitting reads on and off");
+    const r = T.applyTuning({ resolution: "0.012", filament_type: ["PLA", "PLA"], filament_settings_id: ["a", "b"], different_settings_to_system: ["", "", "", ""] }, [{ key: "resolution", value: "0.025" }]);
+    ok(r.ps.resolution === "0.025" && r.ps.different_settings_to_system[0] === "resolution" && r.applied.length === 1,
+      "2.47.13: a forced resolution is written and marked as changed for the process, so Orca keeps it", r);
+    ok(T.HOUSE_FORCE.some(x => x.key === "resolution") && T.HOUSE_FORCE.some(x => x.key === "enable_arc_fitting"), "2.47.13: both are on the House rules card");
+  }
       ok(nz("layer_height", "0.12 mm").value === "0.12" && nz("brim_width", "3mm").value === "3" && nz("nozzle_temperature", "220 °C").value === "220" && nz("sparse_infill_density", "15%").value === "15%",
         "numbers come out of the units Orca shows (0.12 mm, 3mm, 220 °C, 15%)");
       ok(nz("support_type", "Tree (auto)").value === "tree(auto)" && nz("brim_type", "Mouse ears").value === "brim_ears" && nz("ironing_type", "none").value === "no ironing" && nz("enable_support", "Enabled").value === "1" && nz("enable_prime_tower", "off").value === "0",
@@ -4697,7 +4707,7 @@ async function stopHub() {
       ok(amod2.modelSystem(H0) === amod2.MODEL_SYSTEM && /infill is yours to choose/.test(amod2.MODEL_SYSTEM) && !/never below/.test(amod2.MODEL_SYSTEM) && !/fixes these/.test(amod2.MODEL_SYSTEM),
         "2.47.10: the AI is told no shop rules when none are set");
       const FKEYS = T.HOUSE_FORCE.map(r => r.key);
-      ok(FKEYS.length === 21 && FKEYS.every(k => T.TUNE[k] && !T.TUNE[k].filament) &&
+      ok(FKEYS.length === 23 && /* 2.47.13: + resolution, enable_arc_fitting */ FKEYS.every(k => T.TUNE[k] && !T.TUNE[k].filament) &&
          !FKEYS.some(k => ["enable_prime_tower", "sparse_infill_density", "sparse_infill_pattern", "prime_volume", "wipe_tower_extra_rib_length", "prime_tower_brim_width", "brim_object_gap"].includes(k)) &&
          T.HOUSE_FORCE.every(r => r.label && r.explain && /\.$/.test(r.explain) && !r.explain.includes("—") && ["Quality", "Walls & infill", "Supports", "Brim & adhesion", "Speed"].includes(r.group)),
         "2.47.10: the forced rules are TUNE keys only - no per-filament keys, no prime tower switch, none that already has its own rule - each with a group and a one-line explanation", FKEYS);

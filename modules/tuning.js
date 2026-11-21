@@ -74,7 +74,14 @@ const TUNE = {
   slow_down_layer_time:       Object.assign(num(0, 60, { int: true }), { filament: true }),
   // 2.47.12: shop rule - the temperature a parked head holds while another
   // prints (Orca: 0 = cool by standby_temperature_delta instead)
-  idle_temperature:           Object.assign(num(0, 300, { int: true }), { filament: true })
+  idle_temperature:           Object.assign(num(0, 300, { int: true }), { filament: true }),
+  // 2.47.13: shop rule - how finely curves are cut into moves. Orca's 0.012 mm
+  // default turns smooth flexi models into thousands of tiny moves, and on
+  // 2026-11-20 two U1s shut down (Timer too close) on the same such file with
+  // the host CPU pegged and its chip slowing itself down at ~80 C.
+  resolution:                 num(0.005, 0.1),
+  // 2.47.13: arcs are split back into short segments by Klipper on the printer
+  enable_arc_fitting:         bool()
 };
 
 // Words people (and models) use for on/off.
@@ -243,6 +250,8 @@ const HOUSE_FORCE = [
   { key: "initial_layer_print_height", group: "Quality", label: "First layer height", unit: "mm", explain: "Sets how thick the first layer on the bed is." },
   { key: "seam_position", group: "Quality", label: "Seam position", explain: "Where each layer starts and ends on the outside wall.", names: { nearest: "Nearest", aligned: "Aligned", back: "Back", random: "Random" } },
   { key: "ironing_type", group: "Quality", label: "Ironing", explain: "Smooths top surfaces with an extra pass of the hot nozzle.", names: { "no ironing": "No ironing", top: "Top surfaces", topmost: "Topmost surface only", solid: "All solid layers" } },
+  { key: "resolution", group: "Quality", label: "Resolution", unit: "mm", explain: "How finely curves are cut into moves. A little coarser (0.02-0.03) keeps very detailed models from overloading the printer's computer." },
+  { key: "enable_arc_fitting", group: "Quality", label: "Arc fitting", explain: "Writes curves as arcs. The printer splits them back into short moves, so off is usually lighter on the printer." },
   { key: "only_one_wall_top", group: "Quality", label: "One wall on top surfaces", explain: "Top surfaces get a single wall, which looks cleaner on flat tops." },
   { key: "wall_loops", group: "Walls & infill", label: "Walls", unit: "loops", explain: "How many wall loops every part gets." },
   { key: "top_shell_layers", group: "Walls & infill", label: "Top layers", unit: "layers", explain: "How many solid layers close off the top of a part." },

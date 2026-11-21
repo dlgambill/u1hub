@@ -77,6 +77,11 @@ printers, and nothing leaves your network unless you turn remote access on.
 
 ---
 
+### 2.47.13 - house rules for slicer resolution and arc fitting
+
+- **Resolution.** Settings, House rules, Quality has a new rule for how finely the slicer cuts curves into moves. Orca's default (0.012 mm) turns very smooth models, flexi prints especially, into thousands of tiny moves, and the printer's own computer has to plan every one. On the author's farm two U1s shut down with "Timer too close" on the same detailed file while that computer was maxed out and running hot. A slightly coarser value (0.02-0.03 mm) is not visible on a print and gives the printer far fewer moves to plan. Blank keeps each file's own.
+- **Arc fitting.** A second rule turns arc fitting on or off. Arcs make the file smaller, but Klipper splits every arc back into short moves on the printer, so off is usually the lighter choice. (Best practice: change one thing at a time and reprint the file that failed, so you know which change fixed it.)
+
 ### 2.47.12 - two new house rules: prime tower off, and idle temperature
 
 - **Prime tower, on or off for every file.** Settings, House rules, Prime tower has a new rule that turns the prime tower off (or on) in every file the AI tunes. Off saves filament and time on every color swap. The tradeoff is real: the first lines after each swap and any ooze from a parked nozzle now land on the part instead of on the tower, so it suits prints where a stray speck won't show. With the tower off, the prime volume, rib length and tower brim rules simply have no tower to act on. Blank keeps each file's own tower.
