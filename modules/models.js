@@ -606,25 +606,92 @@ function register(ctx) {
     try { return autoDispatch(rel, gname); }
     catch (e) { hublog("warn", "models: print request for " + rel + " could not be queued yet - " + (e && e.message || e)); return null; }
   }
+  // 2.48: every gcode linked to rel that is still in its type's folder, with
+  // what a person needs to tell the plates apart (pieces from the "x24" in
+  // the name, and the slicer's time estimate when the Hub has read it).
+  function linkedGcodes(rel) {
+    const out = [];
+    for (const k of Object.keys(LINKS)) {
+      if (LINKS[k] !== rel) continue;
+      const type = (LINKS_META[k] && LINKS_META[k].type) || "u1";
+      let info = null;
+      try { info = ctx.fileInfo(k, type); } catch {}
+      if (info && info.exists === false) continue;          // linked once, deleted since
+      out.push({ gcode: k, type, pieces: qtyFromName(k), est_minutes: (info && info.estMinutes) || null });
+    }
+    return out;
+  }
+  // Queue ONE print of each named gcode for rel's request and mark it
+  // dispatched. Returns { job, jobs } (job = the first, what callers have
+  // always been handed) or null when Dispatch took none of them.
+  function queueFor(rel, gcodes) {
+    const req = REQUESTS[rel];
+    const create = ctx.use("dispatch.createJob");
+    if (!req || !create) return null;
+    const jobs = [], done = [];
+    let pieces = 0, counted = true;
+    for (const g of gcodes) {
+      const type = (LINKS_META[g] && LINKS_META[g].type) || "u1";
+      let r = create({ file: g, type, qty: 1, needs_finish: false, source: "print-request" });
+      if (r.duplicate) r = { job: r.duplicate, joined: true };   // already waiting in the queue: the request rides on that job
+      if (r.error) {
+        hublog("warn", "models: print request for " + rel + " matched " + g + " but Dispatch refused it - " + r.error);
+        continue;
+      }
+      const p = qtyFromName(g);                              // null when the name has no count
+      if (p) pieces += p; else counted = false;
+      jobs.push(r.job); done.push(g);
+    }
+    if (!jobs.length) return null;
+    req.status = "dispatched"; req.gcode = done[0]; req.job_id = jobs[0].id; req.qty = 1;
+    req.pieces = counted ? pieces : null; req.dispatchedAt = Date.now();
+    if (done.length > 1) { req.gcodes = done; req.job_ids = jobs.map(j => j.id); } else { delete req.gcodes; delete req.job_ids; }
+    delete req.choices;
+    saveRequests();
+    hublog("info", "models: print request " + rel + " -> queued 1 print of " + done.join(", ") + (req.pieces ? " (" + req.pieces + " pieces)" : "") + " (job " + jobs.map(j => j.id).join(", ") + ")");
+    return { job: jobs[0], jobs };
+  }
+  // 2.48: ASK WHEN THERE IS MORE THAN ONE PLATE. Until now a request took
+  // the first gcode linked to the 3MF - the oldest link on file - so a model
+  // sliced as both an x4 and an x12 plate printed whichever was linked first,
+  // and a multi-part model (Body / Head / Jetpack, one link each) printed
+  // only its first part. Danny, 2026-11-26: "Ask". So:
+  //   - a gcode that was just sliced or linked FOR this 3MF (gname), when it
+  //     is the only one linked, is the answer to the request, as before;
+  //   - exactly one linked gcode is queued, as before;
+  //   - two or more: nothing is queued. The request waits as "choose" with
+  //     the plates listed, and POST /api/models/print-request/choose (the
+  //     "pick a plate" badge on the Models tab) queues the ones picked.
   function autoDispatch(rel, gname) {
     const req = REQUESTS[rel];
-    if (!req || req.status !== "requested") return null;
-    const create = ctx.use("dispatch.createJob");
-    if (!create) return null;                              // Dispatch module off
-    const g = (gname && LINKS[gname] === rel) ? gname : Object.keys(LINKS).find(k => LINKS[k] === rel);
-    if (!g) return null;
-    const type = (LINKS_META[g] && LINKS_META[g].type) || "u1";
-    const pieces = qtyFromName(g);                           // null when the name has no count
-    let r = create({ file: g, type, qty: 1, needs_finish: false, source: "print-request" });
-    if (r.duplicate) r = { job: r.duplicate, joined: true };   // already waiting in the queue: the request rides on that job
-    if (r.error) {
-      hublog("warn", "models: print request for " + rel + " matched " + g + " but Dispatch refused it - " + r.error);
+    if (!req || !/^(requested|choose)$/.test(req.status)) return null;
+    if (!ctx.use("dispatch.createJob")) return null;        // Dispatch module off
+    // (Only while nothing has been asked yet. Once the request is waiting on
+    // a choice, a new link or a fresh slice joins the list instead of printing.)
+    if (req.status === "requested" && gname && LINKS[gname] === rel && Object.keys(LINKS).filter(k => LINKS[k] === rel).length === 1) { const r = queueFor(rel, [gname]); return r && r.job; }
+    const linked = linkedGcodes(rel);
+    if (linked.length > 1) {
+      const was = req.status + "|" + (req.choices || []).map(c => c.gcode).join("|");
+      req.status = "choose"; req.choices = linked;
+      if (was !== req.status + "|" + linked.map(c => c.gcode).join("|")) {
+        saveRequests();
+        hublog("info", "models: print request " + rel + " has " + linked.length + " gcode files linked - waiting for a choice (" + linked.map(c => c.gcode).join(", ") + ")");
+      }
       return null;
     }
-    req.status = "dispatched"; req.gcode = g; req.job_id = r.job.id; req.qty = 1; req.pieces = pieces; req.dispatchedAt = Date.now();
+    if (req.status === "choose") return null;               // was asked, a plate went away since: still the person's call
+    // A link whose file has gone is still tried, so Dispatch's refusal lands in the log as it always has.
+    const g = linked.length ? linked[0].gcode : Object.keys(LINKS).find(k => LINKS[k] === rel);
+    if (!g) return null;
+    const r = queueFor(rel, [g]);
+    return r && r.job;
+  }
+  // Keep a waiting request's list of plates true after a link changes under it.
+  function refreshChoices(rel) {
+    const req = REQUESTS[rel];
+    if (!req || req.status !== "choose") return;
+    req.choices = linkedGcodes(rel);
     saveRequests();
-    hublog("info", "models: print request " + rel + " -> queued 1 print of " + g + (pieces ? " (" + pieces + " pieces)" : "") + " (job " + r.job.id + ")");
-    return r.job;
   }
 
   // v2.33: the printers' job history, one answer kept per printer. Moonraker
@@ -1567,7 +1634,36 @@ function register(ctx) {
     // already (a tuned file that changed since is re-queued when opened).
     if (!prevTune || !/^(tuned|queued|running)$/.test(prevTune.status)) queueTune(rel);
     const job = maybeAutoDispatch(rel);                     // a link may already exist
-    res.json({ ok: true, rel, request: REQUESTS[rel], dispatched: !!job, job: job || null });
+    // 2.48: choose = more than one gcode is linked, so nothing was queued and the Hub is asking which.
+    res.json({ ok: true, rel, request: REQUESTS[rel], dispatched: !!job, job: job || null, choose: REQUESTS[rel].status === "choose" });
+  });
+  // 2.48: POST /api/models/print-request/choose { file, gcodes: [name, ...] }
+  // answers a request that is waiting on a choice of plates: one print of
+  // each gcode named is queued. Only gcodes linked to that file right now
+  // are accepted; if the list moved (one was unlinked or deleted since the
+  // badge was drawn) nothing is queued and the fresh list comes back. Behind
+  // the Hub login like every route but the intake above.
+  app.post("/api/models/print-request/choose", (req, res) => {
+    const b = req.body || {};
+    const rel = String(b.file || "");
+    const q = REQUESTS[rel];
+    if (!q) return res.status(404).json({ error: "no request for " + rel });
+    if (q.status !== "choose") return res.status(409).json({ error: "this request is not waiting on a choice", request: q });
+    const want = [...new Set((Array.isArray(b.gcodes) ? b.gcodes : []).map(g => String(g || "").trim()).filter(Boolean))];
+    if (!want.length) return res.status(400).json({ error: "pick at least one gcode", request: q });
+    if (!ctx.use("dispatch.createJob")) return res.status(503).json({ error: "Dispatch is turned off, so nothing can be queued", request: q });
+    const linked = linkedGcodes(rel);
+    const names = new Set(linked.map(c => c.gcode));
+    const gone = want.filter(g => !names.has(g));
+    if (gone.length) {
+      q.choices = linked; saveRequests();
+      return res.status(409).json({ error: "no longer linked to this model: " + gone.join(", "), request: q });
+    }
+    let r = null;
+    try { r = queueFor(rel, want); }
+    catch (e) { hublog("warn", "models: print request for " + rel + " could not be queued - " + (e && e.message || e)); }
+    if (!r) return res.status(502).json({ error: "Dispatch did not take it - the Hub log says why", request: q });
+    res.json({ ok: true, rel, request: REQUESTS[rel], jobs: r.jobs });
   });
   // The pairing token, for the ⚙ Folder panel: paste it into 3MF Explorer's
   // config.json hub.token. Behind the Hub login like every other route.
@@ -1746,12 +1842,14 @@ function register(ctx) {
     const gname = String(b.gcode || "").trim();
     if (!gname) return res.status(400).json({ error: "needs { gcode }" });
     const rel = String(b.file || "").trim();
-    if (!rel) { delete LINKS[gname]; delete LINKS_META[gname]; saveLinks(); return res.json({ ok: true, gcode: gname, unlinked: true }); }
+    const was = LINKS[gname] || null;                       // 2.48: a request waiting on a choice there lists it
+    if (!rel) { delete LINKS[gname]; delete LINKS_META[gname]; saveLinks(); if (was) refreshChoices(was); return res.json({ ok: true, gcode: gname, unlinked: true, request: (was && REQUESTS[was]) || null }); }
     if (!safePath(rel)) return res.status(404).json({ error: "not in the models folder: " + rel });
     const slug = String(b.type || (LINKS_META[gname] && LINKS_META[gname].type) || "u1");
     LINKS[gname] = rel;
     LINKS_META[gname] = { verified: true, at: Date.now(), type: slug, manual: true };
     saveLinks();
+    if (was && was !== rel) refreshChoices(was);
     hublog("info", "models: manually linked " + gname + " -> " + rel);
     const job = maybeAutoDispatch(rel, gname);
     res.json({ ok: true, gcode: gname, rel, dispatched: !!job, job: job || null, request: REQUESTS[rel] || null });

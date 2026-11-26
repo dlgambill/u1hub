@@ -215,6 +215,8 @@
       ".mdl-reqhold:empty{display:none;}",
       ".mdl-req{display:inline-flex; align-items:center; gap:2px; font-family:var(--mono); font-size:10.5px; padding:2px 7px; border-radius:var(--r-pill,999px); border:1px solid color-mix(in srgb, var(--signal) 50%, var(--line)); color:var(--signal); width:fit-content;}",
       ".mdl-req.done{border-color:color-mix(in srgb, var(--ok,#3DD68C) 50%, var(--line)); color:var(--ok,#3DD68C);}",
+    ".mdl-req.choose{border-color:color-mix(in srgb, var(--warn,#F5A524) 60%, var(--line)); color:var(--warn,#F5A524);}",   // 2.48: waiting on a choice of plates
+    ".mdl-plate{cursor:pointer; padding:2px 0;} .mdl-plate input{accent-color:var(--signal); margin-right:4px; vertical-align:-2px;}",
       ".mdl-req .btn{font-size:9.5px !important; padding:1px 6px !important; color:inherit; border-color:currentColor;}",
       ".mdl-link-row{display:flex; justify-content:space-between; align-items:center; gap:6px; font-family:var(--mono); font-size:11px; color:var(--ink-dim);}",
       ".mdl-link-row .unv{color:var(--warn,#F5A524);}"
@@ -485,7 +487,7 @@
     const items = (prependItems || []).concat(d.items);
     // Everything a card draws from its item, plus the view's own switches.
     const gridSig = (d.missing ? "missing" : "") + "|" + SORT + "|" + Q + "|" + REQ_ONLY + "|" + CREATOR + "|" + (d.orca_found === false) + "|" +
-      items.map(it => it.rel + ":" + (it.mtime || 0) + ":" + (it.prints || 0) + ":" + (it.conventional ? 1 : 0) + ":" + (it.requested ? it.requested.status + "/" + (it.requested.pieces || 0) + "/" + (it.requested.tune ? it.requested.tune.status + (it.requested.tune.at || 0) : "") : "")).join(";");   // 2.46: a finished tune redraws its card
+      items.map(it => it.rel + ":" + (it.mtime || 0) + ":" + (it.prints || 0) + ":" + (it.conventional ? 1 : 0) + ":" + (it.requested ? it.requested.status + "/" + (it.requested.pieces || 0) + "/" + (it.requested.choices || []).length + "/" + (it.requested.tune ? it.requested.tune.status + (it.requested.tune.at || 0) : "") : "")).join(";");   // 2.46: a finished tune redraws its card
     const sameGrid = gridSig === GRID_SIG && items.length > 0 && !d.missing;
     GRID_SIG = gridSig;
     const sidebtn = EL.querySelector("#mdl-sidebtn"); if (sidebtn) sidebtn.classList.toggle("primary", document.body.classList.contains("mdl-side-open"));
@@ -555,11 +557,18 @@
   function reqBadge(it) {
     if (!it.requested) return "";
     const done = it.requested.status === "dispatched";
-    const label = done ? "✓ queued" + (it.requested.pieces ? " · " + it.requested.pieces + " pcs" : "") : "requested";
+    // 2.48: more than one gcode is linked to this model, so nothing was queued - the Hub asks which.
+    const choose = it.requested.status === "choose";
+    const nCh = (it.requested.choices || []).length;
+    const many = (it.requested.gcodes || []).length;
+    const label = done ? "✓ queued" + (many > 1 ? " · " + many + " plates" : "") + (it.requested.pieces ? " · " + it.requested.pieces + " pcs" : "")
+      : choose ? "pick a plate" + (nCh ? " · " + nCh : "") : "requested";
     const title = done
-      ? "Auto-dispatched to " + esc(it.requested.gcode || "a gcode") + (it.requested.job_id ? " (job " + esc(it.requested.job_id) + ")" : "")
+      ? "Auto-dispatched to " + esc(many > 1 ? it.requested.gcodes.join(", ") : it.requested.gcode || "a gcode") + (it.requested.job_id ? " (job " + esc(it.requested.job_id) + ")" : "")
+      : choose ? "Marked for print - " + nCh + " gcode files are linked to this model, so nothing is queued yet. Choose which to print."
       : "Marked for print in 3MF Explorer - no matching gcode yet";
-    return '<div class="mdl-req' + (done ? " done" : "") + '" title="' + title + '">' + label +
+    return '<div class="mdl-req' + (done ? " done" : "") + (choose ? " choose" : "") + '" title="' + title + '">' + label +
+      (choose ? '<button class="btn ghost" data-pickplate="' + esc(it.rel) + '" title="Choose which gcode to print">choose</button>' : "") +
       '<button class="btn ghost" data-clearreq="' + esc(it.rel) + '" title="Clear this request (does not touch any gcode link or queued job)">clear</button></div>' +
       tuneChip(it);
   }
@@ -712,6 +721,7 @@
     const box = editBox(rel); if (!box) return;
     const r = await jpost("/api/models/link", { gcode });
     if (!r.ok) { alert(r.d.error || "could not unlink it"); return; }
+    if (r.d && r.d.request) applyRequest(rel, r.d.request);   // 2.48: a request waiting on a choice lists one plate fewer
     const d = await jget("/api/models/gcodes?type=" + encodeURIComponent(typeSlug()));
     if (d) renderLinkPanel(rel, d);
   }
@@ -722,6 +732,42 @@
     const it = itemOf(rel); if (it) it.requested = request || null;
     const c = cardOf(rel); const holder = c && c.querySelector(".mdl-reqhold");
     if (holder) holder.innerHTML = it ? reqBadge(it) : "";
+  }
+  // 2.48: "pick a plate". A marked model with more than one gcode linked
+  // queues nothing on its own; this panel lists the plates (pieces and the
+  // slicer's time beside each) and queues one print of every one ticked - one
+  // for an x4-or-x12 choice, several for a model that prints in parts.
+  const fmtMin = m => { m = Math.round(Number(m) || 0); return m ? (m >= 60 ? Math.floor(m / 60) + "h " + (m % 60) + "m" : m + "m") : ""; };
+  function askPlate(rel, note) {
+    const it = itemOf(rel), box = editBox(rel); if (!it || !box || !it.requested) return;
+    const ch = it.requested.choices || [];
+    box.className = "mdl-edit show";
+    box.innerHTML =
+      (note ? '<div class="msg err">' + esc(note) + "</div>" : "") +
+      "<label>Which plate should print?" + ' <span class="hint">' + ch.length + " gcode file" + (ch.length === 1 ? " is" : "s are") + " linked to this model</span></label>" +
+      ch.map((c, i) => '<div class="mdl-link-row mdl-plate" data-platerow><span><input type="checkbox" data-plate value="' + esc(c.gcode) + '" id="mdl-plate-' + i + '"' + (ch.length === 1 ? " checked" : "") + '> ' + esc(c.gcode) + "</span>" +
+        '<span class="hint">' + esc([c.pieces ? c.pieces + " pcs" : "", fmtMin(c.est_minutes)].filter(Boolean).join(" · ")) + "</span></div>").join("") +
+      (ch.length ? "" : '<div class="msg">No gcode is linked any more - link one, or clear the request.</div>') +
+      '<div class="row"><button class="btn primary" data-do-plate="' + esc(rel) + '" ' + 'style="font-size:11.5px; padding:4px 10px"' + ">Queue selected</button>" +
+      '<button class="btn ghost" data-cancel="' + esc(rel) + '" style="font-size:11px; padding:3px 8px">Close</button><span class="msg" data-msg></span></div>';
+  }
+  async function doPlate(rel) {
+    const box = editBox(rel); if (!box) return;
+    const msg = box.querySelector("[data-msg]");
+    const gcodes = [...box.querySelectorAll("[data-plate]")].filter(x => x.checked).map(x => x.value);
+    if (!gcodes.length) { if (msg) { msg.className = "msg err"; msg.textContent = "Tick at least one plate."; } return; }
+    if (msg) { msg.className = "msg"; msg.textContent = "queueing…"; }
+    const r = await jpost("/api/models/print-request/choose", { file: rel, gcodes });
+    if (!r.ok) {
+      // The list moved under us (a plate was unlinked or deleted): redraw it from what the Hub sent back.
+      if (r.d && r.d.request) { applyRequest(rel, r.d.request); if (r.d.request.status === "choose") return askPlate(rel, r.d.error || "Could not queue it"); }
+      if (msg) { msg.className = "msg err"; msg.textContent = (r.d && r.d.error) || "Could not queue it"; }
+      return;
+    }
+    applyRequest(rel, r.d.request);
+    const n = (r.d.jobs || []).length;
+    box.innerHTML = '<div class="msg">Queued ' + n + " print" + (n === 1 ? "" : "s") + " in Dispatch.</div>" +
+      '<div class="row"><button class="btn ghost" data-cancel="' + esc(rel) + '" style="font-size:11px; padding:3px 8px">Close</button></div>';
   }
   async function clearRequest(rel) {
     const r = await jpost("/api/models/print-request/clear", { file: rel });
@@ -955,6 +1001,10 @@
     if (t && t.dataset.doLink != null) { doLink(t.dataset.doLink); return; }
     if (t && t.dataset.unlink != null) { doUnlink(t.dataset.unlink, t.dataset.for); return; }
     if (t && t.dataset.clearreq != null) { clearRequest(t.dataset.clearreq); return; }
+    if (t && t.dataset.pickplate != null) { closeEdit(t.dataset.pickplate); askPlate(t.dataset.pickplate); return; }   // 2.48
+    if (t && t.dataset.doPlate != null) { doPlate(t.dataset.doPlate); return; }
+    // 2.48: a click anywhere on a plate's row ticks it (the checkbox itself already does)
+    { const row = e.target.closest("[data-platerow]"); if (row && e.target.tagName !== "INPUT") { const cb = row.querySelector("[data-plate]"); if (cb) cb.checked = !cb.checked; return; } }
     if (t && t.dataset.openorig != null) {
       t.disabled = true;
       const r = await jpost("/api/models/open", { file: t.dataset.openorig, type: typeSlug(), original: true });

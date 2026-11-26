@@ -77,6 +77,11 @@ printers, and nothing leaves your network unless you turn remote access on.
 
 ---
 
+### 2.48.0 - Mark for print asks which plate
+
+- **Pick a plate.** When a model you mark for print has more than one gcode linked to it, the Hub now asks which one to print instead of deciding for you. Until now it queued whichever gcode was linked first, so a model sliced as both an x4 and an x12 plate could print the wrong one, and a model that prints in parts (a body, a head, a jetpack) printed only its first part. The card on the Models tab now reads pick a plate. Press choose to see every linked gcode with its piece count and print time, tick one or several, and Queue selected adds one print of each to Dispatch.
+- **What stays the same.** A model with a single gcode still queues by itself the moment you mark it, and a model with none still waits for you to slice or link one. A plate that is already waiting in Dispatch is not added twice. If you unlink a plate while the Hub is waiting on your answer, the list just gets shorter - nothing prints on its own. (Best practice: when a file could mean two different prints, ask rather than guess; a wrong guess costs a plate of filament.)
+
 ### 2.47.13 - house rules for slicer resolution and arc fitting
 
 - **Resolution.** Settings, House rules, Quality has a new rule for how finely the slicer cuts curves into moves. Orca's default (0.012 mm) turns very smooth models, flexi prints especially, into thousands of tiny moves, and the printer's own computer has to plan every one. On the author's farm two U1s shut down with "Timer too close" on the same detailed file while that computer was maxed out and running hot. A slightly coarser value (0.02-0.03 mm) is not visible on a print and gives the printer far fewer moves to plan. Blank keeps each file's own.

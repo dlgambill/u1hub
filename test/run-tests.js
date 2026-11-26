@@ -4103,6 +4103,58 @@ async function stopHub() {
       ok(r.status === 200 && r.body.dispatched === false, "linking again does not queue a second print");
       r = await jpost("/api/models/print-request/clear", { file: "PR Maker/Tiny Turtle/Tiny Turtle.3mf" });
       ok(r.status === 200 && (await jget("/api/models?requested=1")).body.requested_total === 0, "a request can be cleared");
+      // 2.48: more than one gcode linked to the 3MF - the Hub asks which plate
+      // instead of printing whichever was linked first (Danny, 2026-11-26).
+      {
+        const relPR = "PR Maker/Tiny Turtle/Tiny Turtle.3mf", g24 = "Tiny Turtle - PR Maker x24.gcode", g4 = "Tiny Turtle - PR Maker x4.gcode";
+        const absPR = path.join(mroot, "PR Maker", "Tiny Turtle", "Tiny Turtle.3mf");
+        const jobsNow = async () => { const b = (await jget("/api/dispatch")).body; return Array.isArray(b) ? b : (b && b.jobs || []); };
+        const choose = gcodes => jpost("/api/models/print-request/choose", { file: relPR, gcodes });
+        fs.writeFileSync(path.join(gdirPR, g4), "; estimated printing time (normal mode) = 0h 20m 0s\n; filament used [g] = 2.10\nG28\n");
+        r = await jpost("/api/models/link", { gcode: g4, file: relPR, type: "u1" });
+        ok(r.status === 200 && r.body.dispatched === false, "ask: a second gcode can be linked to the same 3MF, and with no request open nothing is queued", r.body && { d: r.body.dispatched });
+        const n0 = (await jobsNow()).length;
+        r = await reqPR({ path: absPR }, tok);
+        const chs = (r.body && r.body.request && r.body.request.choices) || [];
+        ok(r.status === 200 && r.body.dispatched === false && r.body.choose === true && r.body.request.status === "choose",
+          "ask: marking a 3MF with two gcodes linked queues nothing and waits on a choice", r.body && { d: r.body.dispatched, c: r.body.choose, s: r.body.request && r.body.request.status });
+        ok(chs.length === 2 && chs.some(c => c.gcode === g24 && c.pieces === 24) && chs.some(c => c.gcode === g4 && c.pieces === 4),
+          "ask: the request lists both plates with their piece counts", chs);
+        ok((await jobsNow()).length === n0, "ask: …and Dispatch got no new job while it waits");
+        r = await jget("/api/models?requested=1");
+        ok(r.body.items.length === 1 && r.body.items[0].requested.status === "choose" && (r.body.items[0].requested.choices || []).length === 2,
+          "ask: the Requested view carries the waiting request and its plates", r.body.items[0] && r.body.items[0].requested);
+        r = await choose([]);
+        ok(r.status === 400, "ask: choosing nothing is refused", r.body);
+        r = await choose(["No Such Plate x9.gcode"]);
+        ok(r.status === 409 && r.body.request.status === "choose" && (await jobsNow()).length === n0, "ask: a gcode that is not linked to the model is refused and nothing is queued", r.body);
+        r = await choose([g4]);
+        ok(r.status === 200 && r.body.request.status === "dispatched" && r.body.request.gcode === g4 && r.body.request.pieces === 4 && (r.body.jobs || []).length === 1 && !r.body.request.choices,
+          "ask: choosing the x4 plate queues one print of it, 4 pieces", r.body && r.body.request);
+        let jl = await jobsNow();
+        ok(jl.length === n0 + 1 && jl.some(j => j.file === g4 && j.qty === 1 && j.source === "print-request"), "ask: …and Dispatch holds exactly one new job, for the plate that was chosen", jl.map(j => j.file));
+        r = await choose([g24]);
+        ok(r.status === 409 && /not waiting/.test(r.body.error), "ask: a request that has been answered cannot be answered again", r.body);
+        // a model that prints in parts: both plates ticked
+        r = await reqPR({ path: absPR }, tok);
+        ok(r.body.request.status === "choose", "ask: marking it again asks again");
+        r = await choose([g24, g4]);
+        ok(r.status === 200 && r.body.request.status === "dispatched" && (r.body.request.gcodes || []).length === 2 && r.body.request.pieces === 28 && (r.body.jobs || []).length === 2,
+          "ask: ticking both plates queues one print of each (28 pieces in all)", r.body && r.body.request);
+        jl = await jobsNow();
+        ok(jl.filter(j => j.file === g4).length === 1 && jl.filter(j => j.file === g24).length === 1, "ask: …riding on the jobs already waiting rather than doubling them", jl.map(j => j.file));
+        // a plate unlinked while the request waits: the list shrinks, nothing prints by itself
+        r = await reqPR({ path: absPR }, tok);
+        r = await jpost("/api/models/link", { gcode: g4 });
+        ok(r.status === 200 && r.body.request && r.body.request.status === "choose" && r.body.request.choices.length === 1 && r.body.request.choices[0].gcode === g24,
+          "ask: unlinking a plate while the request waits leaves it waiting with one plate, not printing on its own", r.body && r.body.request);
+        const uiPR = fs.readFileSync(path.join(REPO, "public", "modules", "models-ui.js"), "utf8");
+        ok(/data-pickplate=/.test(uiPR) && /pick a plate/.test(uiPR) && /\/api\/models\/print-request\/choose/.test(uiPR) && /dataset\.pickplate/.test(uiPR) && /dataset\.doPlate/.test(uiPR),
+          "ask: the Models tab draws the pick-a-plate badge, opens the chooser and posts the choice");
+        await jpost("/api/models/print-request/clear", { file: relPR });
+        for (const j of (await jobsNow()).filter(j => j.file === g4)) await jpost("/api/dispatch/jobs/remove", { id: j.id });
+        try { fs.unlinkSync(path.join(gdirPR, g4)); } catch {}
+      }
       const mcodePR = fs.readFileSync(path.join(REPO, "modules", "models.js"), "utf8");
       const prRoute = mcodePR.slice(mcodePR.indexOf('app.post("/api/models/print-request"'), mcodePR.indexOf('app.get("/api/models/print-requests"'));
       ok(prRoute.length > 300 && !/Sync\(/.test(prRoute), "the print-request route does no synchronous file IO");
