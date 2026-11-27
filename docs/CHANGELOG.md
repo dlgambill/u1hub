@@ -77,6 +77,13 @@ printers, and nothing leaves your network unless you turn remote access on.
 
 ---
 
+### 2.48.1 - house rules for supports that come off clean
+
+- **Support interface fan.** Settings, House rules, Supports has a new rule for the fan speed while the support layers touching the part print. At 100 those layers cool fast and don't fuse to the part, which is one of the best fixes for supports that are hard to remove or leave scars in PLA. It's written for every head, whatever filament it holds. -1 keeps the normal fan.
+- **Tree branch spacing.** How far apart organic tree support tips touch the part. Orca's default (1 mm) packs the tips tight, so a part comes off with a field of small marks. About 2 mm leaves fewer, smaller marks and still holds the overhang.
+- **Interface spacing.** The gap between the lines of the support layer that touches the part. A little wider (about 0.8 mm) is easier to remove; too wide lets overhangs sag.
+- **Flexi models are still safe.** On a flexi, branch spacing and interface spacing stay as the designer set them, like every other support rule. The interface fan still applies, since it only changes cooling. (Best practice: turn on one rule at a time and reprint the part that scarred, so you know which change fixed it. "Supports from the bed only" is still the biggest single fix when supports are growing out of the part.)
+
 ### 2.48.0 - Mark for print asks which plate
 
 - **Pick a plate.** When a model you mark for print has more than one gcode linked to it, the Hub now asks which one to print instead of deciding for you. Until now it queued whichever gcode was linked first, so a model sliced as both an x4 and an x12 plate could print the wrong one, and a model that prints in parts (a body, a head, a jetpack) printed only its first part. The card on the Models tab now reads pick a plate. Press choose to see every linked gcode with its piece count and print time, tick one or several, and Queue selected adds one print of each to Dispatch.

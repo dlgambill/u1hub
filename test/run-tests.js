@@ -4575,6 +4575,21 @@ async function stopHub() {
       // reported as not applied, never guessed or clamped.
       const T = require(path.join(REPO, "modules", "tuning.js"));
       const nz = (k, v) => T.normalize(k, v);
+  // 2.48.1: support removal rules
+  {
+    const ps = { enable_support: "1", support_interface_spacing: "0.5", tree_support_branch_distance_organic: "1", filament_type: ["PLA", "PETG"], filament_settings_id: ["a", "b"], support_material_interface_fan_speed: ["-1", "-1"], different_settings_to_system: ["", "", "", ""] };
+    const R = T.houseConf({ house: { force: { support_material_interface_fan_speed: "100", tree_support_branch_distance_organic: "2", support_interface_spacing: "0.8" } } });
+    const h = T.houseRules(ps, [], { flexi: { flexi: false }, supportPaint: 0, structural: { is: false }, rules: R });
+    const a = T.applyTuning(ps, h.settings);
+    ok(a.ps.support_material_interface_fan_speed.join() === "100,100" && a.ps.tree_support_branch_distance_organic === "2" && a.ps.support_interface_spacing === "0.8" &&
+       /support_material_interface_fan_speed/.test(a.ps.different_settings_to_system[1]) && /support_material_interface_fan_speed/.test(a.ps.different_settings_to_system[2]) && /tree_support_branch_distance_organic/.test(a.ps.different_settings_to_system[0]),
+      "2.48.1: the interface fan lands on every head even over mixed materials, and branch spacing and interface spacing are written for the process", a);
+    const hf = T.houseRules(ps, [], { flexi: { flexi: true, why: "test" }, supportPaint: 0, structural: { is: false }, rules: R });
+    const fk = hf.settings.map(r => r.key);
+    ok(fk.includes("support_material_interface_fan_speed") && !fk.includes("tree_support_branch_distance_organic") && !fk.includes("support_interface_spacing"),
+      "2.48.1: on a flexi the support shape stays as the designer set it, but the interface fan still applies", fk);
+    ok(!!T.normalize("support_material_interface_fan_speed", "101").error && T.normalize("support_material_interface_fan_speed", "-1").value === "-1", "2.48.1: interface fan takes -1 to 100");
+  }
   // 2.47.13: resolution and arc fitting are house rules
   {
     ok(nz("resolution", "0.025").value === "0.025" && nz("resolution", "0.025 mm").value === "0.025" && !!nz("resolution", "0.5").error && !!nz("resolution", "0").error,
@@ -4759,7 +4774,7 @@ async function stopHub() {
       ok(amod2.modelSystem(H0) === amod2.MODEL_SYSTEM && /infill is yours to choose/.test(amod2.MODEL_SYSTEM) && !/never below/.test(amod2.MODEL_SYSTEM) && !/fixes these/.test(amod2.MODEL_SYSTEM),
         "2.47.10: the AI is told no shop rules when none are set");
       const FKEYS = T.HOUSE_FORCE.map(r => r.key);
-      ok(FKEYS.length === 23 && /* 2.47.13: + resolution, enable_arc_fitting */ FKEYS.every(k => T.TUNE[k] && !T.TUNE[k].filament) &&
+      ok(FKEYS.length === 26 && /* 2.47.13: + resolution, enable_arc_fitting; 2.48.1: + 3 support rules */ T.HOUSE_FORCE.every(r => T.TUNE[r.key] && (!T.TUNE[r.key].filament || r.allSlots)) &&
          !FKEYS.some(k => ["enable_prime_tower", "sparse_infill_density", "sparse_infill_pattern", "prime_volume", "wipe_tower_extra_rib_length", "prime_tower_brim_width", "brim_object_gap"].includes(k)) &&
          T.HOUSE_FORCE.every(r => r.label && r.explain && /\.$/.test(r.explain) && !r.explain.includes("—") && ["Quality", "Walls & infill", "Supports", "Brim & adhesion", "Speed"].includes(r.group)),
         "2.47.10: the forced rules are TUNE keys only - no per-filament keys, no prime tower switch, none that already has its own rule - each with a group and a one-line explanation", FKEYS);

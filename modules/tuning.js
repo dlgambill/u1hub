@@ -81,7 +81,12 @@ const TUNE = {
   // the host CPU pegged and its chip slowing itself down at ~80 C.
   resolution:                 num(0.005, 0.1),
   // 2.47.13: arcs are split back into short segments by Klipper on the printer
-  enable_arc_fitting:         bool()
+  enable_arc_fitting:         bool(),
+  // 2.48.1: shop rules for supports that come off clean (Danny, 2026-11-27:
+  // supports on the Grumpy Possum were hard to remove and scarred the part).
+  support_interface_spacing:  num(0, 5),
+  tree_support_branch_distance_organic: num(0.5, 10),
+  support_material_interface_fan_speed: Object.assign(num(-1, 100, { int: true }), { filament: true })
 };
 
 // Words people (and models) use for on/off.
@@ -261,6 +266,9 @@ const HOUSE_FORCE = [
   { key: "support_type", group: "Supports", label: "Support type", explain: "Tree or normal supports, placed automatically or only where painted.", names: { "normal(auto)": "Normal (auto)", "tree(auto)": "Tree (auto)", "normal(manual)": "Normal (painted only)", "tree(manual)": "Tree (painted only)" } },
   { key: "support_threshold_angle", group: "Supports", label: "Support angle", unit: "°", explain: "Overhangs steeper than this angle get support." },
   { key: "support_on_build_plate_only", group: "Supports", label: "Supports from the bed only", explain: "Supports only grow up from the bed, never from the part itself." },
+  { key: "support_material_interface_fan_speed", group: "Supports", label: "Support interface fan", unit: "%", allSlots: true, explain: "Fan speed while the layers touching the part are printed. 100 cools them fast so supports come off clean. -1 uses the normal fan." },
+  { key: "tree_support_branch_distance_organic", group: "Supports", label: "Tree branch spacing", unit: "mm", explain: "How far apart organic tree tips touch the part. Wider leaves fewer, smaller marks." },
+  { key: "support_interface_spacing", group: "Supports", label: "Interface spacing", unit: "mm", explain: "Gap between the lines of the layer that touches the part. Wider is easier to remove, too wide lets overhangs sag." },
   { key: "brim_type", group: "Brim & adhesion", label: "Brim type", explain: "The brim every file gets. With a brim gap set, only Outer only or No brim fit.", names: { auto_brim: "Auto", brim_ears: "Mouse ears", outer_only: "Outer only", inner_only: "Inner only", outer_and_inner: "Outer and inner", no_brim: "No brim" } },
   { key: "brim_width", group: "Brim & adhesion", label: "Brim width", unit: "mm", explain: "How far a brim reaches out from the part." },
   { key: "skirt_loops", group: "Brim & adhesion", label: "Skirt loops", unit: "loops", explain: "How many outline loops are drawn around the parts before they print." },
@@ -327,7 +335,7 @@ function flexiList(models) {
 // 2.47.1: "print-in-place" alone no longer makes a flexi (Danny, 2026-10-28):
 // a print-in-place hinge or box is not a flexi, and it may need supports.
 const FLEXI_RE = /\b(flexi|flexy|articulated|articulating)\b/i;
-const SUPPORT_KEYS = new Set(["enable_support", "support_type", "support_threshold_angle", "support_on_build_plate_only"]);
+const SUPPORT_KEYS = new Set(["enable_support", "support_type", "support_threshold_angle", "support_on_build_plate_only", "support_interface_spacing", "tree_support_branch_distance_organic"]);
 
 // texts: title, file name, part names; designer: the designer folder;
 // designers: the shop's list of designers whose models are flexis.
@@ -435,7 +443,9 @@ function forceRules(ps, R, h, res) {
     if (held.includes(row.key)) { res.notes.push({ key: row.key, value: row.value != null ? String(row.value) : "", reason: "house rule: the shop sets this (" + F[row.key] + ")" }); continue; }
     settings.push(row);
   }
-  for (const k of held) settings.push({ key: k, label: FORCE_BY_KEY[k].label + " (house)", value: F[k], set: F[k], why: "house rule" });
+  // 2.48.1: a per-filament forced rule (the interface fan) is one value for
+  // every head whatever it holds, like the idle temperature.
+  for (const k of held) settings.push(Object.assign({ key: k, label: FORCE_BY_KEY[k].label + " (house)", value: F[k], set: F[k], why: "house rule" }, FORCE_BY_KEY[k].allSlots ? { allSlots: true } : {}));
   return { settings, notes: res.notes };
 }
 // 2.47.8: a part brim, when there is one, is outer only with the shop's gap.
