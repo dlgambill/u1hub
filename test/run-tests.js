@@ -4575,6 +4575,23 @@ async function stopHub() {
       // reported as not applied, never guessed or clamped.
       const T = require(path.join(REPO, "modules", "tuning.js"));
       const nz = (k, v) => T.normalize(k, v);
+  // 2.48.2: marked flexi in the Deck - supports off, painted or not
+  {
+    const ps = { enable_support: "1", support_type: "tree(auto)", filament_type: ["PLA"], filament_settings_id: ["a"], different_settings_to_system: ["", "", ""] };
+    const R = T.houseConf({ house: { force: { support_on_build_plate_only: "1", support_material_interface_fan_speed: "100" } } });
+    const ai = [{ key: "enable_support", value: "on" }, { key: "support_type", value: "normal(auto)" }];
+    const h = T.houseRules(ps, ai, { flexi: { flexi: true, why: "marked flexi in the Deck", noSupports: true }, supportPaint: 40, structural: { is: false }, rules: R });
+    const es = h.settings.filter(r => r.key === "enable_support");
+    ok(es.length === 1 && es[0].set === "0" && !h.settings.some(r => r.key === "support_type" || r.key === "support_on_build_plate_only"),
+      "2.48.2: marked flexi - supports off even with painted supports, and no other support setting is written", h.settings);
+    const a = T.applyTuning(ps, h.settings);
+    ok(a.ps.enable_support === "0" && /enable_support/.test(a.ps.different_settings_to_system[0]), "2.48.2: the tuned file has supports off, marked as changed so Orca keeps it", a.applied);
+    const h2 = T.houseRules(ps, ai, { flexi: { flexi: true, why: "IXPatch is on the flexi designer list" }, supportPaint: 0, structural: { is: false }, rules: R });
+    ok(!h2.settings.some(r => r.key === "enable_support"), "2.48.2: a flexi found by name or designer still keeps the designer's supports", h2.settings);
+    const mcode = fs.readFileSync(path.join(__dirname, "..", "modules", "models.js"), "utf8");
+    ok(/flexiMark = b\.flexi === true/.test(mcode) && /prevFlexi !== flexiMark\) queueTune\(rel\)/.test(mcode) && /REQUESTS\[rel\]\.flexi === true \? \{ flexi: true, why: "marked flexi in the Deck", noSupports: true \}/.test(mcode),
+      "2.48.2: print-request keeps the Deck's flexi mark, re-tunes when it changes, and the tuner reads it");
+  }
   // 2.48.1: support removal rules
   {
     const ps = { enable_support: "1", support_interface_spacing: "0.5", tree_support_branch_distance_organic: "1", filament_type: ["PLA", "PETG"], filament_settings_id: ["a", "b"], support_material_interface_fan_speed: ["-1", "-1"], different_settings_to_system: ["", "", "", ""] };

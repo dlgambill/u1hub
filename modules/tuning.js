@@ -386,7 +386,18 @@ function primeRules(ps, R, res) {
 }
 function houseRules(ps, settings, h) {
   const R = (h && h.rules) || HOUSE;
-  return idleRules(R, brimRules(ps, R, primeRules(ps, R, towerRules(R, forceRules(ps, R, h || {}, houseRulesCore(ps, settings, h))))));
+  return flexiOffRules(h, idleRules(R, brimRules(ps, R, primeRules(ps, R, towerRules(R, forceRules(ps, R, h || {}, houseRulesCore(ps, settings, h)))))));
+}
+// 2.48.2: a model marked "Flexi - no supports" in the Deck prints with
+// supports off (Danny, 2026-11-27). The other flexi checks (designer list,
+// Flexi in the name) still keep the designer's support settings; this one is
+// an explicit choice per model, so it also turns off supports the designer
+// painted. The support rows were already held back as flexi above.
+function flexiOffRules(h, res) {
+  if (!(h && h.flexi && h.flexi.noSupports)) return res;
+  const settings = res.settings.filter(r => r.key !== "enable_support");
+  settings.push({ key: "enable_support", label: "Supports (flexi)", value: "off", set: "0", why: "marked flexi in the Deck" });
+  return { settings, notes: res.notes };
 }
 // 2.47.12: the prime tower itself, when the shop set it. Replaces the AI's
 // enable_prime_tower row and runs before primeRules, so with the tower off

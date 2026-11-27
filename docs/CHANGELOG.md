@@ -77,6 +77,12 @@ printers, and nothing leaves your network unless you turn remote access on.
 
 ---
 
+### 2.48.2 - Flexi - no supports, from the Deck
+
+- **Supports off for a model you mark flexi.** Designer Deck 0.15.0 adds a "Flexi - no supports" checkbox to each model card. When a ticked model is marked for print, the Hub tunes it with supports turned off, whatever the file or the AI suggests, and that includes supports the designer painted. Print-in-place and articulated models are designed to print without supports, and supports grow into the joint gaps and fuse them.
+- **Ticking or unticking re-tunes.** Changing the box and marking the model again tunes the file again, even if it was already tuned.
+- **The automatic flexi check is unchanged.** A model the Hub recognizes as flexi on its own (Flexi or Articulated in the name, or a designer on your flexi list) still keeps the designer's support settings. The checkbox is your explicit say-so for one model. (Best practice: tick it only for print-in-place and articulated models. A multi-part kit with real overhangs, like the Grumpy Possum, still needs its supports.)
+
 ### 2.48.1 - house rules for supports that come off clean
 
 - **Support interface fan.** Settings, House rules, Supports has a new rule for the fan speed while the support layers touching the part print. At 100 those layers cool fast and don't fuse to the part, which is one of the best fixes for supports that are hard to remove or leave scars in PLA. It's written for every head, whatever filament it holds. -1 keeps the normal fan.

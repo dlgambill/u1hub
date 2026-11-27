@@ -1468,7 +1468,10 @@ function register(ctx) {
   function houseFor(rel, facts, sug) {
     const fx = ctx.use("advisor.flexiFor");
     const m = (ctx.cfg && typeof ctx.cfg.models === "object" && ctx.cfg.models) || {};
-    const flexi = fx ? fx(rel, facts) : TUNE.isFlexi({ texts: [rel], designer: TUNE.designerFromRel(rel), designers: TUNE.flexiList(m) });
+    // 2.48.2: ticked "Flexi - no supports" in the Deck - supports go off
+    // (tuning.js flexiOffRules), whatever the file or the AI says.
+    const flexi = REQUESTS[rel] && REQUESTS[rel].flexi === true ? { flexi: true, why: "marked flexi in the Deck", noSupports: true }
+      : fx ? fx(rel, facts) : TUNE.isFlexi({ texts: [rel], designer: TUNE.designerFromRel(rel), designers: TUNE.flexiList(m) });
     const supportPaint = facts && facts.ok ? ((facts.support_paint || {}).painted_tris || 0) : null;
     // 2.47.1: the farm's own rules (Folder panel), not the built-in numbers.
     return { flexi, supportPaint, structural: (sug && sug.structural) || { is: false, why: null }, rules: TUNE.houseConf(m) };
@@ -1623,16 +1626,20 @@ function register(ctx) {
       if (k !== rel && REQUESTS[k].sha256 === sha && REQUESTS[k].status === "requested") delete REQUESTS[k];
     }
     const prevTune = (REQUESTS[rel] && REQUESTS[rel].tune) || null;   // 2.46: a re-mark keeps its tune
+    // 2.48.2: the Deck's "Flexi - no supports" box rides along on every mark
+    // (true or false), and a change re-tunes the file even if it was tuned.
+    const prevFlexi = !!(REQUESTS[rel] && REQUESTS[rel].flexi);
+    const flexiMark = b.flexi === true;
     REQUESTS[rel] = {
       rel, sha256: String(b.sha256 || "") || (REQUESTS[rel] && REQUESTS[rel].sha256) || "",
       designer: String(b.designer || id.designer || ""), title: String(b.title || id.title || ""),
-      requestedAt: Date.now(), status: "requested", ...(prevTune ? { tune: prevTune } : {})
+      requestedAt: Date.now(), status: "requested", ...(flexiMark ? { flexi: true } : {}), ...(prevTune ? { tune: prevTune } : {})
     };
     saveRequests();
     hublog("info", "models: print request for " + rel + " (from 3MF Explorer)");
     // 2.46: tune it in the background - unless it is tuned or being tuned
     // already (a tuned file that changed since is re-queued when opened).
-    if (!prevTune || !/^(tuned|queued|running)$/.test(prevTune.status)) queueTune(rel);
+    if (!prevTune || !/^(tuned|queued|running)$/.test(prevTune.status) || prevFlexi !== flexiMark) queueTune(rel);
     const job = maybeAutoDispatch(rel);                     // a link may already exist
     // 2.48: choose = more than one gcode is linked, so nothing was queued and the Hub is asking which.
     res.json({ ok: true, rel, request: REQUESTS[rel], dispatched: !!job, job: job || null, choose: REQUESTS[rel].status === "choose" });
