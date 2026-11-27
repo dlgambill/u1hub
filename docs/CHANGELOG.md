@@ -77,6 +77,12 @@ printers, and nothing leaves your network unless you turn remote access on.
 
 ---
 
+### 2.48.3 - a Supports rule: follow the AI, flexis off
+
+- **Supports: Follow the AI.** Settings, House rules, Supports has a new rule that decides supports for every tuned file. Flexi models print with no supports, whether the Hub spots them by name, by your flexi designer list, or by the Deck's Flexi box, and that includes supports the designer painted. Every other model gets supports only when the AI says it needs them. If the file already has supports, its own support settings are used; if it has none, they are turned on with the AI's settings. When the AI says a model needs no supports, they are turned off, except supports the designer painted, which always stay.
+- **Your other support rules still apply.** Supports from the bed only, the interface fan and the branch spacing are added on top whenever a file prints with supports.
+- **One rule decides supports.** The older Supports on/off rule can't be set at the same time; the card says so if you try. (Best practice: let one rule own a decision. Two rules that can disagree end up deciding by whichever runs last.)
+
 ### 2.48.2 - Flexi - no supports, from the Deck
 
 - **Supports off for a model you mark flexi.** Designer Deck 0.15.0 adds a "Flexi - no supports" checkbox to each model card. When a ticked model is marked for print, the Hub tunes it with supports turned off, whatever the file or the AI suggests, and that includes supports the designer painted. Print-in-place and articulated models are designed to print without supports, and supports grow into the joint gaps and fuse them.

@@ -1088,6 +1088,8 @@
     ["hrMinLayer", "Quality", "Minimum layer height", "layer_height", "mm", "The AI may never pick a layer thinner than this.", "houseMinLayer", "minLayer"],
     ["hrInfill", "Walls & infill", "Infill", "sparse_infill_density", "%", "Every file gets this infill, unless the AI calls the part structural and says why - then it may go higher, never lower.", "houseInfill", "infill"],
     ["hrPattern", "Walls & infill", "Infill pattern", "sparse_infill_pattern", "", "Every file's infill uses this pattern.", "housePattern", "pattern"],
+    // 2.48.3: who decides supports
+    ["hrSupports", "Supports", "Supports", "enable_support", "", "Follow the AI: flexi models (by name, the flexi designer list, or the Deck's Flexi box) print with no supports. Other models get supports when the AI says they need them, using the file's own support settings when it has them. Painted supports stay on.", "houseSupports", "supports"],
     ["hrBrimGap", "Brim & adhesion", "Brim gap", "brim_object_gap", "mm", "When a part has a brim, it is outer only and this far from the part.", "houseBrimGap", "brimGap"],
     // 2.47.12: the tower itself, then its size, then what parked heads hold
     ["hrTower", "Prime tower", "Prime tower", "enable_prime_tower", "", "Off saves filament and time, but the first lines after each swap and ooze from parked nozzles land on the part (the size rules below then do nothing).", "housePrimeTower", "primeTower"],
@@ -1146,6 +1148,7 @@
       for (const sp of HR_SPECIAL.filter(x => x[1] === g)) {
         const input = sp[0] === "hrPattern" ? hrSelect("hrPattern", house.patterns || [], null)
           : sp[0] === "hrTower" ? hrSelect("hrTower", ["0", "1"], { "0": "Off", "1": "On" })   // 2.47.12
+          : sp[0] === "hrSupports" ? hrSelect("hrSupports", ["ai"], { ai: "Follow the AI" })   // 2.48.3
           : hrText(sp[0], sp[4]);
         h += hrRow(sp[2], sp[3], input, sp[5], sp[0]);
       }

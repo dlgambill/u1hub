@@ -1121,7 +1121,7 @@ function register(ctx) {
     // 2.47.1: the shop rules the AI works inside. A blank infill or minimum
     // layer turns that rule off (stored as null); the pattern must be one of
     // Orca's. The flexi designer list is one name per line (or an array).
-    if ("houseInfill" in b || "houseMinLayer" in b || "housePattern" in b || "housePrimeVolume" in b || "houseRibLength" in b || "houseTowerBrim" in b || "houseBrimGap" in b || "housePrimeTower" in b || "houseIdleTemp" in b) {
+    if ("houseInfill" in b || "houseMinLayer" in b || "housePattern" in b || "housePrimeVolume" in b || "houseRibLength" in b || "houseTowerBrim" in b || "houseBrimGap" in b || "housePrimeTower" in b || "houseIdleTemp" in b || "houseSupports" in b) {
       const h = { ...((next.house && typeof next.house === "object") ? next.house : {}) };
       const cur0 = TUNE.houseConf(next);
       if ("houseInfill" in b) {
@@ -1168,6 +1168,12 @@ function register(ctx) {
         const n = s ? TUNE.normalize("idle_temperature", s) : null;
         if (n && n.error) return { error: "The idle temperature should be a whole number from 0 to 300 °C, or blank to keep each file's" };
         h.idleTemp = n ? Number(n.value) : null;
+      }
+      // 2.48.3: Supports - "ai" (Follow the AI) or blank (off)
+      if ("houseSupports" in b) {
+        const s = String(b.houseSupports == null ? "" : b.houseSupports).trim().toLowerCase();
+        if (s && s !== "ai") return { error: "The Supports rule should be Follow the AI, or not set" };
+        h.supports = s || null;
       }
       next.house = h; changed = true;
     }
@@ -1726,7 +1732,7 @@ function register(ctx) {
     const r = TUNE.houseConf(m);
     // 2.47.10: force (the forced rules that are on) and forceRules (every one
     // the card can set, with TUNE's range or choices) for the Settings card
-    return { infill: r.infillPct, pattern: r.pattern, minLayer: r.minLayer, primeVolume: r.primeVolume, ribLength: r.ribLength, towerBrim: r.towerBrim, brimGap: r.brimGap, primeTower: r.primeTower, idleTemp: r.idleTemp, flexiDesigners: TUNE.flexiList(m), patterns: TUNE.TUNE.sparse_infill_pattern.vals,
+    return { infill: r.infillPct, pattern: r.pattern, minLayer: r.minLayer, primeVolume: r.primeVolume, ribLength: r.ribLength, towerBrim: r.towerBrim, brimGap: r.brimGap, primeTower: r.primeTower, idleTemp: r.idleTemp, supports: r.supports, flexiDesigners: TUNE.flexiList(m), patterns: TUNE.TUNE.sparse_infill_pattern.vals,
       force: r.force, forceRules: TUNE.houseForceMeta() };
   }
   const today = () => new Date().toLocaleDateString("en-CA");

@@ -232,7 +232,7 @@ function applyTuning(ps, settings) {
 // temperature parked heads hold, written for every filament) - both OFF by
 // default. Danny, 2026-11-19: tower off and idle 220, same as printing, so a
 // parked head never cools down and reheats.
-const HOUSE = { infill: null, infillPct: null, pattern: null, minLayer: null, primeVolume: null, ribLength: null, towerBrim: null, brimGap: null, primeTower: null, idleTemp: null, force: {} };
+const HOUSE = { infill: null, infillPct: null, pattern: null, minLayer: null, primeVolume: null, ribLength: null, towerBrim: null, brimGap: null, primeTower: null, idleTemp: null, supports: null, force: {} };
 const FLEXI_DESIGNERS = [];
 const PATTERNS = TUNE.sparse_infill_pattern.vals;
 
@@ -290,6 +290,8 @@ function houseConflict(R) {
     return "The layer height rule (" + F.layer_height + " mm) is under the minimum layer height (" + R.minLayer + " mm)";
   if (F.brim_type != null && R.brimGap != null && !["outer_only", "no_brim"].includes(F.brim_type))
     return "With a brim gap set, a brim is always outer only, so the brim type rule can only be Outer only or No brim";
+  if (F.enable_support != null && R.supports === "ai")
+    return "The Supports rule (Follow the AI) and the Supports on/off rule both decide supports - set the on/off rule to not set";
   return null;
 }
 
@@ -325,7 +327,9 @@ function houseConf(models) {
   const primeTower = tw && !tw.error ? tw.value : null;
   const it = h.idleTemp == null || String(h.idleTemp).trim() === "" ? null : normalize("idle_temperature", h.idleTemp);
   const idleTemp = it && !it.error ? Number(it.value) : null;
-  return { infillPct, infill: infillPct == null ? null : infillPct + "%", pattern, minLayer, primeVolume, ribLength, towerBrim, brimGap, primeTower, idleTemp, force };
+  // 2.48.3: "ai" = Supports: Follow the AI (see supportRules); blank = off
+  const supports = h.supports === "ai" ? "ai" : null;
+  return { infillPct, infill: infillPct == null ? null : infillPct + "%", pattern, minLayer, primeVolume, ribLength, towerBrim, brimGap, primeTower, idleTemp, supports, force };
 }
 // The flexi designer list from config.json models (one name per entry).
 function flexiList(models) {
@@ -386,7 +390,33 @@ function primeRules(ps, R, res) {
 }
 function houseRules(ps, settings, h) {
   const R = (h && h.rules) || HOUSE;
-  return flexiOffRules(h, idleRules(R, brimRules(ps, R, primeRules(ps, R, towerRules(R, forceRules(ps, R, h || {}, houseRulesCore(ps, settings, h)))))));
+  return flexiOffRules(h, supportRules(ps, R, h || {}, idleRules(R, brimRules(ps, R, primeRules(ps, R, towerRules(R, forceRules(ps, R, h || {}, houseRulesCore(ps, settings, h))))))));
+}
+// 2.48.3: Supports: Follow the AI (Danny, 2026-11-27: "do not apply supports
+// to flexis or files marked flexi. If the AI determines supports are needed
+// and the file has supports on it, use them. Otherwise, turn them on."; and
+// when the AI says none are needed, follow it).
+//   flexi (name, designer list, or the Deck's box) -> supports off, painted too
+//   AI says on, file has supports -> the file's own support settings
+//   AI says on, file has none     -> on, with the AI's settings
+//   AI says off                   -> off, unless the designer painted supports
+//   AI says nothing               -> the file's own setting
+// House forced support rules (bed only, interface fan, spacing) still apply.
+function supportRules(ps, R, h, res) {
+  if (R.supports !== "ai") return res;
+  if (h.flexi && h.flexi.flexi) {
+    const settings = res.settings.filter(r => r.key !== "enable_support");
+    settings.push({ key: "enable_support", label: "Supports (flexi)", value: "off", set: "0", why: "flexi - no supports (" + (h.flexi.why || "flexi") + ")" });
+    return { settings, notes: res.notes };
+  }
+  const ai = res.settings.find(r => r.key === "enable_support");
+  if (!ai || !ON.test(valOf(ai).trim()) || String((ps || {}).enable_support) !== "1") return res;
+  const settings = [];
+  for (const r of res.settings) {
+    if (SUPPORT_KEYS.has(r.key) && r.key !== "enable_support" && r.why !== "house rule") { res.notes.push({ key: r.key, value: r.value != null ? String(r.value) : "", reason: "house rule: the file already has supports, so its own support settings are used" }); continue; }
+    settings.push(r);
+  }
+  return { settings, notes: res.notes };
 }
 // 2.48.2: a model marked "Flexi - no supports" in the Deck prints with
 // supports off (Danny, 2026-11-27). The other flexi checks (designer list,
@@ -443,7 +473,8 @@ function forceRules(ps, R, h, res) {
   const held = [];
   for (const k of keys) {
     let why = null;
-    if (flexi && SUPPORT_KEYS.has(k)) why = "flexi - supports stay as the designer set them (" + (h.flexi.why || "flexi") + ")";
+    if (k === "enable_support" && R.supports === "ai") why = "supports follow the AI (Supports rule)";
+    else if (flexi && SUPPORT_KEYS.has(k)) why = "flexi - supports stay as the designer set them (" + (h.flexi.why || "flexi") + ")";
     else if (k === "enable_support" && F[k] === "0" && designerSupports && painted) why = h.supportPaint ? "the designer painted supports on " + h.supportPaint + " faces; they stay on" : "supports stay on - the painted supports could not be counted";
     else if (k === "layer_height" && R.minLayer != null && Number(F[k]) < R.minLayer) why = "layers never below " + R.minLayer + " mm";
     if (why) { res.notes.push({ key: k, value: F[k], reason: "house rule: " + why }); continue; }

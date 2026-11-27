@@ -133,7 +133,8 @@ function houseLine(R) {
   // 2.47.8: the brim's shape and gap are the shop's; the AI decides whether and how wide
   const brim = R.brimGap != null ? " A brim, when a part needs one, is always outer only (brim_type outer_only) with a " + R.brimGap + " mm gap (brim_object_gap) - decide only whether a brim is needed and its width." : "";
   return "HOUSE RULES (the shop's own, enforced after you answer - work inside them): " + infill + floor + tower + idle + brim + forced +
-    " On flexi or articulated models, support settings stay exactly as the designer set them - do not suggest support changes for those (supports grow into the joint gaps and fuse them). Supports the designer painted stay on. When an area of a non-flexi model needs support the designer did not give it, say where in \"watch\" (e.g. \"wing tips overhang - paint supports there\").";
+    (R.supports === "ai" ? " On flexi or articulated models supports are always off - do not suggest supports for those (supports grow into the joint gaps and fuse them). On every other model YOU decide whether supports are needed: always give enable_support (1 or 0); when the file already has supports and they are needed, the shop keeps the file's own support settings. Supports the designer painted stay on."
+      : " On flexi or articulated models, support settings stay exactly as the designer set them - do not suggest support changes for those (supports grow into the joint gaps and fuse them). Supports the designer painted stay on.") + " When an area of a non-flexi model needs support the designer did not give it, say where in \"watch\" (e.g. \"wing tips overhang - paint supports there\").";
 }
 function modelSystem(R) { return MODEL_SYSTEM_PARTS.map(p => p === "@HOUSE" ? houseLine(R) : p).join("\n"); }
 const MODEL_SYSTEM_PARTS = [
@@ -580,6 +581,7 @@ function register(ctx) {
       // 2.47.12: likewise the tower and idle rules join the key only when on
       if (sigR.primeTower == null) delete sigR.primeTower;
       if (sigR.idleTemp == null) delete sigR.idleTemp;
+    if (sigR.supports == null) delete sigR.supports;
       const ruleSig = JSON.stringify(sigR) === RULES_247 ? "" : "\nhouse " + JSON.stringify(sigR);
       const keyText = lines.join("\n") + "\n" + pb.filter(l => !/^  bed now|^TARGET PRINTER/.test(l)).join("\n") + "\n" + c.model + (g.thumb ? "\n" + g.thumb.name : "") + "\nprompt v2.47" + ruleSig;
       const ckey = crypto.createHash("sha1").update(keyText).digest("hex");

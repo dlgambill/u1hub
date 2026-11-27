@@ -4575,6 +4575,26 @@ async function stopHub() {
       // reported as not applied, never guessed or clamped.
       const T = require(path.join(REPO, "modules", "tuning.js"));
       const nz = (k, v) => T.normalize(k, v);
+  // 2.48.3: Supports - Follow the AI
+  {
+    const R = T.houseConf({ house: { supports: "ai", force: { support_on_build_plate_only: "1" } } });
+    const base = { filament_type: ["PLA"], filament_settings_id: ["a"], different_settings_to_system: ["", "", ""] };
+    const run = (ps, ai, fl, paint) => T.houseRules({ ...base, ...ps }, ai, { flexi: fl || { flexi: false }, supportPaint: paint || 0, structural: { is: false }, rules: R }).settings;
+    const es = s => { const r = s.find(x => x.key === "enable_support"); return r ? String(r.set != null ? r.set : r.value) : null; };
+    let s = run({ enable_support: "1" }, [{ key: "enable_support", value: "on" }], { flexi: true, why: "Flexi in the name" }, 5);
+    ok(es(s) === "0" && !s.some(r => r.key === "support_on_build_plate_only"), "2.48.3: a flexi found by name prints with no supports, painted ones too", s);
+    s = run({ enable_support: "1", support_type: "tree(auto)" }, [{ key: "enable_support", value: "on" }, { key: "support_type", value: "normal(auto)" }]);
+    ok(es(s) === "on" && !s.some(r => r.key === "support_type") && s.some(r => r.key === "support_on_build_plate_only"), "2.48.3: AI says supports and the file has them - the file's own support settings, plus the house support rules", s);
+    s = run({ enable_support: "0" }, [{ key: "enable_support", value: "on" }, { key: "support_type", value: "tree(auto)" }]);
+    ok(es(s) === "on" && s.some(r => r.key === "support_type"), "2.48.3: AI says supports and the file has none - turned on with the AI's settings", s);
+    s = run({ enable_support: "1" }, [{ key: "enable_support", value: "off" }]);
+    ok(es(s) === "off", "2.48.3: AI says none needed - off", s);
+    s = run({ enable_support: "1" }, [{ key: "enable_support", value: "off" }], null, 12);
+    ok(es(s) === null, "2.48.3: AI says none needed but the designer painted supports - they stay", s);
+    ok(T.houseConflict(T.houseConf({ house: { supports: "ai", force: { enable_support: "0" } } })) !== null && T.houseConflict(R) === null, "2.48.3: Follow the AI and a forced Supports on/off cannot both be set");
+    const adv3 = require(path.join(__dirname, "..", "modules", "advisor.js"));
+    ok(/YOU decide whether supports are needed/.test(adv3.modelSystem(R)) && !/YOU decide whether supports/.test(adv3.modelSystem(T.houseConf({}))), "2.48.3: the AI is told it decides supports only when the rule is on");
+  }
   // 2.48.2: marked flexi in the Deck - supports off, painted or not
   {
     const ps = { enable_support: "1", support_type: "tree(auto)", filament_type: ["PLA"], filament_settings_id: ["a"], different_settings_to_system: ["", "", ""] };
