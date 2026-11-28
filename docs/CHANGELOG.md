@@ -77,6 +77,13 @@ printers, and nothing leaves your network unless you turn remote access on.
 
 ---
 
+### 2.51.0 - pick the build plate when you print
+
+- **Pick the build plate when you print.** The Selected job card has a Plate menu. It lists the plates your file's own slicer settings cover (Cool Plate, SuperTack, Smooth PEI, Textured PEI and so on) with the bed temperature each one uses, plus a Custom temperature. Pick one and the print goes out with that bed temperature. No re-slicing.
+- **Your library file is never changed.** The U1 has no plate setting of its own; the plate lives in the sliced file. So the Hub changes the bed temperature in the copy it sends to the printer, and only there. The card tells you what the print will go out with before you press Print, and everything goes back to "as sliced" when you pick another file.
+- **Honest about what it can do.** This changes bed temperature only. It does not change first-layer height or squish the way a re-slice for a different plate can. If a file never heats the bed, the Hub says so and sends nothing rather than pretend it changed something.
+- **Bed level and flow calibration, per print.** Two checkboxes on the same row: "Bed level first" and "Flow calibration first". They apply to that one print. Left unticked, the Hub does what it always did (both off). Prints the scheduler starts on its own are unchanged. (Best practice: change the copy, not the original. A library file that silently differs from what you sliced is a bug you find weeks later.)
+
 ### 2.50.0 - home and move from the card
 
 - **Home and move from the card.** An idle printer's card has a MOVE button. It opens a panel with the toolhead's position, Home buttons (All, X, Y, Z), a step size (0.1, 1, 10 or 50 mm) and a button for each direction. It works on any Klipper printer the Hub runs, not only U1s.

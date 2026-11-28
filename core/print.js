@@ -7,6 +7,7 @@ const path = require("path");
 const { Transform } = require("stream");
 const { printerUrl, klippyText } = require("./util.js");
 const { readSpools } = require("./spools.js");
+const { cleanBed, bedPlan, planRewrite, rewriteStream, readEnds } = require("./bedplan.js");
 
 module.exports = function (hub) {
 const { BASE_DIR, app, dequeueFile, detectCaps, fileContentHash, fmem, hublog, paletteForFile, reqTypeOf, safeFile } = hub;
@@ -71,7 +72,11 @@ function progressWatchdog(job, onStall, ms = UPLOAD_IDLE_MS, isDone = () => fals
 // for UPLOAD_IDLE_MS while the body is still going out, or when the socket
 // goes quiet for UPLOAD_SOCKET_MS at any point (including waiting for the
 // printer's answer after the last byte).
-function uploadWithProgress(base, fp, name, job) {
+// 2.51: `rw` ({ bytes, make }) sends a rewritten copy instead of the file's
+// own bytes - bytes is the rewritten length (counted by a first pass, because
+// the multipart upload states its length up front) and make() returns the
+// Transform that produces it. The file on disk is never changed.
+function uploadWithProgress(base, fp, name, job, rw) {
   return new Promise((resolve, reject) => {
     let settled = false, watchdog = null, fileStream = null;
     const done = (fn, v) => {
@@ -86,7 +91,7 @@ function uploadWithProgress(base, fp, name, job) {
     const boundary = "----u1hub" + Math.random().toString(16).slice(2);
     const pre = Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${name}"\r\nContent-Type: application/octet-stream\r\n\r\n`);
     const post = Buffer.from(`\r\n--${boundary}--\r\n`);
-    const fileSize = fs.statSync(fp).size;
+    const fileSize = rw ? rw.bytes : fs.statSync(fp).size;
     job.total = pre.length + fileSize + post.length;
     job.sent = 0;
     const u = new URL(base + "/server/files/upload");
@@ -132,7 +137,8 @@ function uploadWithProgress(base, fp, name, job) {
     }, Math.min(1000, Math.max(100, Math.floor(UPLOAD_IDLE_MS / 5))));
     counter.on("data", chunk => { if (!req.write(chunk)) { counter.pause(); req.once("drain", () => counter.resume()); } });
     counter.on("end", () => { bodyDone = true; req.write(post); job.sent += post.length; req.end(); });
-    fileStream.pipe(counter);
+    if (rw) { const t = rw.make(); t.on("error", reject); fileStream.pipe(t).pipe(counter); }
+    else fileStream.pipe(counter);
   });
 }
 
@@ -208,8 +214,37 @@ app.get("/api/filament-memory", async (req, res) => {
 });
 
 
+// 2.51: what a file heats the bed to, and what each plate in its own config
+// block would use instead. The send dialog offers these; nothing is invented.
+app.get("/api/bedplan", async (req, res) => {
+  const t = reqTypeOf(req);
+  if (!t) return res.status(400).json({ error: "Unknown printer type" });
+  const fp = safeFile(String(req.query.file || ""), t);
+  if (!fp) return res.status(404).json({ error: "File not found" });
+  try {
+    const { head, tail } = await readEnds(fp);
+    const plan = bedPlan(head, tail);
+    if (!plan) return res.json({ known: false });
+    res.json({ known: true, ...plan });
+  } catch (e) {
+    res.status(e && e.code === "ENOENT" ? 404 : 500).json({ error: e && e.code === "ENOENT" ? "File not found" : "Could not read the file: " + e.message });
+  }
+});
+
+
 app.post("/api/print", async (req, res) => {
   const { file, printer, start, map, force } = req.body || {};
+  // 2.51: an optional bed temperature for this send ({ initial, other }, whole
+  // degrees) and the two per-print firmware options. Both default to what the
+  // Hub has always done: the file's own temperatures, bed level and flow
+  // calibration off.
+  const rawBed = (req.body || {}).bed;
+  const bed = rawBed === undefined || rawBed === null ? null : cleanBed(rawBed);
+  if (rawBed !== undefined && rawBed !== null && !bed)
+    return res.status(400).json({ error: "bed must be { initial, other } in whole degrees from 1 to 120" });
+  const rawPrefs = (req.body || {}).prefs || {};
+  const prefs = { bedLevel: rawPrefs.bedLevel === true, flowCal: rawPrefs.flowCal === true };
+  const prefsAsked = prefs.bedLevel || prefs.flowCal;
   const t = reqTypeOf(req);
   if (!t) return res.status(400).json({ error: "Unknown printer type" });
   const fp = safeFile(file, t);
@@ -274,10 +309,11 @@ app.post("/api/print", async (req, res) => {
   //   * multi-color / toolchange / FS gcode → single-extruder instance: WARN
   //     (409 until the client confirms with force:true).
   //   * single-color job → multi-head U1-style instance: soft note only.
-  let classNote = null;
+  let classNote = null, capsSeen = null;
   try {
     const pal = await hub.paletteForFileAsync(path.basename(fp), t);
     const caps = await detectCaps(Number(printer));
+    capsSeen = caps;
     if (pal && caps) {
       const multiJob = pal.isFS || pal.usedCount > 1 || (pal.anyTC && pal.usedCount !== 1);
       if (multiJob && caps.heads === 1 && !force) {
@@ -308,7 +344,19 @@ app.post("/api/print", async (req, res) => {
 
   (async () => {
     try {
-      await uploadWithProgress(base, fp, name, job);     // 1) upload (with progress)
+      let rw = null;
+      if (bed) {                                          // 0) count what the bed rewrite will send
+        job.phase = "preparing";
+        const plan = await planRewrite(fp, bed);
+        // A file with no bed-heating command gives the Hub nothing to change.
+        // Sending it and calling that an override would be a lie, so stop.
+        if (!plan.seen) throw new Error("this file never heats the bed (no M140/M190), so there is no bed temperature to change - nothing was sent");
+        if (plan.changed) rw = { bytes: plan.bytes, make: () => rewriteStream(bed) };
+        job.bed = { ...bed, changed: plan.changed };
+        hublog("info", "print: " + name + " -> " + p.name + " with the bed at " + bed.initial + "/" + bed.other + " C (" + plan.changed + " line" + (plan.changed === 1 ? "" : "s") + " rewritten in the copy sent)");
+        job.phase = "upload";
+      }
+      await uploadWithProgress(base, fp, name, job, rw); // 1) upload (with progress)
       hub.invalidatePrinterFiles?.();                     // new file on that printer — drop the on-board snapshot
       if (tools.length) {                                 // 2) toolhead mapping macros
         job.phase = "mapping";
@@ -346,16 +394,24 @@ app.post("/api/print", async (req, res) => {
             }
           }
         } catch (e) { hublog("warn", "print: unload-for-next skipped - " + e.message); unload = [0, 0, 0, 0]; }
-        lines.push("SET_PRINT_PREFERENCES BED_LEVEL=0 FLOW_CALIBRATE=0 TIME_LAPSE_CAMERA=0 END_UNLOAD_FILAMENT=[" + unload.join(",") + "]");
+        lines.push("SET_PRINT_PREFERENCES BED_LEVEL=" + (prefs.bedLevel ? 1 : 0) + " FLOW_CALIBRATE=" + (prefs.flowCal ? 1 : 0) + " TIME_LAPSE_CAMERA=0 END_UNLOAD_FILAMENT=[" + unload.join(",") + "]");
         job.unload = unload;
+        if (prefsAsked) job.prefs = prefs;
         await gcode(lines.join("\n"));
+      } else if (prefsAsked && capsSeen && capsSeen.multiColor) {
+        // 2.51: no head mapping to send, but the person asked for bed level or
+        // flow calibration on a printer that has the setting. Same full line
+        // the mapped path sends (the firmware has refused partial ones before).
+        job.phase = "mapping";
+        await gcode("SET_PRINT_PREFERENCES BED_LEVEL=" + (prefs.bedLevel ? 1 : 0) + " FLOW_CALIBRATE=" + (prefs.flowCal ? 1 : 0) + " TIME_LAPSE_CAMERA=0 END_UNLOAD_FILAMENT=[0,0,0,0]");
+        job.prefs = prefs;
       }
       if (start) {
         job.phase = "starting"; await gcode(`SDCARD_PRINT_FILE FILENAME="${name}"`); dequeueFile(name, t.slug);
         // S5 (2.44): Dispatch holds this copy in flight until it sees it printing.
         try { const started = hub.CAPS_PROVIDED && hub.CAPS_PROVIDED.get("dispatch.printStarted"); if (started) started(Number(printer), name, t.slug); } catch {}
       }
-      job.result = { printer: p.name, started: !!start, mapped: tools.length };
+      job.result = { printer: p.name, started: !!start, mapped: tools.length, bed: job.bed || null, prefs: job.prefs || null };
       job.phase = "done"; job.done = true;
     } catch (e) {
       job.error = e.message; job.done = true; job.phase = "error";

@@ -514,7 +514,7 @@ async function moveQueue(id,delta){
 }
 
 async function selectFile(name){
-  SELECTED=name; MAPSEL={}; renderList();
+  SELECTED=name; MAPSEL={}; renderList(); loadBedPlan(name);
   $("jlname").textContent="Opening "+name+"…";
   $("jobloading").classList.add("show");
   $("jobcard").classList.remove("show");
@@ -2280,7 +2280,7 @@ async function pushTo(printer, start, force, mapOverride){
   if(st){ st.className="pstatus work"; st.innerHTML=pushBar(0,"Starting upload…"); }
   PUSHES++; PUSHING.add(printer);
   try{
-    const r=await fetch("/api/print",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({file:SELECTED,printer,start,map,type:activeType().slug,force:!!force})});
+    const r=await fetch("/api/print",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({file:SELECTED,printer,start,map,type:activeType().slug,force:!!force,...sendOptions()})});
     const d=await r.json();
     // Send-time class guard: the server sniffed the gcode against this
     // printer's detected capabilities and wants a human decision.
@@ -2320,11 +2320,12 @@ async function pollJob(jobId, st, start, mapped){
     if(d.error){ if(st){ st.className="pstatus err"; st.textContent=d.error; } return; }
     if(st){
       if(d.phase==="upload" && d.total){ const pct=Math.min(100,Math.round(d.sent/d.total*100)); st.className="pstatus work"; st.innerHTML=pushBar(pct,"Uploading "+pct+"%"); }
+      else if(d.phase==="preparing"){ st.className="pstatus work"; st.innerHTML=pushBar(0,"Setting the bed temperature in the copy…"); }
       else if(d.phase==="mapping"){ st.className="pstatus work"; st.innerHTML=pushBar(100,"Setting head mapping…"); }
       else if(d.phase==="starting"){ st.className="pstatus work"; st.innerHTML=pushBar(100,"Starting print…"); }
     }
     if(d.done){
-      if(st){ st.className="pstatus ok"; st.textContent=(start?"Printing on "+((d.result&&d.result.printer)||""):"Uploaded")+(mapped?" — heads mapped":""); }
+      if(st){ st.className="pstatus ok"; st.textContent=(start?"Printing on "+((d.result&&d.result.printer)||""):"Uploaded")+(mapped?" — heads mapped":"")+(d.result&&d.result.bed?" · bed "+d.result.bed.initial+"°":""); }
       return;
     }
   }
@@ -2691,6 +2692,64 @@ async function setLight(printer, on){
     const st2=$("pst-"+printer);
     if(st2){ st2.className="pstatus err"; st2.textContent=e.message; }
   }
+}
+
+// ---- Send options: plate / bed temperature / bed level / flow cal (2.51) -----
+// The U1 has no plate setting; the plate is in the sliced file. /api/bedplan
+// reads what the selected file heats the bed to and what its own slicer
+// config says each other plate would use. Choosing one here sends a copy with
+// those temperatures; the file in the library is untouched. Everything resets
+// to "as sliced" when another file is selected, so a choice never rides along
+// to the next job by accident.
+let BEDPLAN=null, BEDOPT={plate:"", custom:"", bedLevel:false, flowCal:false};
+async function loadBedPlan(name){
+  BEDPLAN=null; BEDOPT={plate:"", custom:"", bedLevel:false, flowCal:false}; renderBedOpts();
+  try{
+    const d=await (await fetch("/api/bedplan?file="+encodeURIComponent(name)+"&"+tparam())).json();
+    if(SELECTED!==name) return;
+    BEDPLAN=(d && d.known)?d:null;
+  }catch(e){ BEDPLAN=null; }
+  renderBedOpts();
+}
+// The bed this send will use, or null for "as sliced".
+function bedChoice(){
+  if(!BEDPLAN) return null;
+  if(BEDOPT.plate==="custom"){
+    const n=parseInt(BEDOPT.custom,10);
+    return (Number.isInteger(n) && n>=1 && n<=120) ? {initial:n, other:n} : null;
+  }
+  const pl=(BEDPLAN.plates||[]).find(x=>x.key===BEDOPT.plate);
+  if(!pl) return null;
+  return (pl.initial===BEDPLAN.sliced.initial && pl.other===BEDPLAN.sliced.other) ? null : {initial:pl.initial, other:pl.other};
+}
+function sendOptions(){
+  const o={}, bed=bedChoice();
+  if(bed) o.bed=bed;
+  if(BEDOPT.bedLevel||BEDOPT.flowCal) o.prefs={bedLevel:BEDOPT.bedLevel, flowCal:BEDOPT.flowCal};
+  return o;
+}
+function renderBedOpts(){
+  const el=$("bedopts"); if(!el) return;
+  if(!SELECTED || !controlsOn()){ el.innerHTML=""; return; }
+  const u1=(activeType().slug||"u1")==="u1";
+  let plate="";
+  if(BEDPLAN){
+    const s=BEDPLAN.sliced, t=p=>p.initial===p.other?p.initial+"°":p.initial+"° / "+p.other+"°";
+    const opts=[`<option value="">As sliced${s.plate?" · "+esc(s.plate):""} · ${t(s)}</option>`]
+      .concat((BEDPLAN.plates||[]).filter(p=>!p.current).map(p=>`<option value="${p.key}"${BEDOPT.plate===p.key?" selected":""}>${esc(p.label)} · ${t(p)}</option>`))
+      .concat([`<option value="custom"${BEDOPT.plate==="custom"?" selected":""}>Custom temperature</option>`]);
+    const bed=bedChoice();
+    plate=`<span class="bolabel">Plate</span><select id="boplate" aria-label="Build plate for this print">${opts.join("")}</select>`+
+      (BEDOPT.plate==="custom"?`<input id="bocustom" type="number" min="1" max="120" inputmode="numeric" placeholder="°C" value="${esc(BEDOPT.custom)}" aria-label="Bed temperature">`:"")+
+      `<span class="bonote${bed?" chg":""}">${bed?"This print goes out with the bed at "+(bed.initial===bed.other?bed.initial+"°":bed.initial+"° then "+bed.other+"°")+" (sliced for "+s.initial+"°). The file in the library is not changed.":(BEDOPT.plate==="custom"?"Enter a bed temperature from 1 to 120.":"Temperatures come from this file's own slicer settings.")}</span>`;
+  }
+  const prefs=u1?`<label class="bochk"><input type="checkbox" id="bolevel"${BEDOPT.bedLevel?" checked":""}> Bed level first</label>`+
+    `<label class="bochk"><input type="checkbox" id="boflow"${BEDOPT.flowCal?" checked":""}> Flow calibration first</label>`:"";
+  el.innerHTML=plate+prefs;
+  const sel=$("boplate"); if(sel) sel.addEventListener("change",()=>{ BEDOPT.plate=sel.value; renderBedOpts(); const c=$("bocustom"); if(c) c.focus(); });
+  const cu=$("bocustom"); if(cu) cu.addEventListener("input",()=>{ BEDOPT.custom=cu.value; const n=el.querySelector(".bonote"), bed=bedChoice(); if(n){ n.className="bonote"+(bed?" chg":""); n.textContent=bed?"This print goes out with the bed at "+bed.initial+"° (sliced for "+BEDPLAN.sliced.initial+"°). The file in the library is not changed.":"Enter a bed temperature from 1 to 120."; } });
+  const lv=$("bolevel"); if(lv) lv.addEventListener("change",()=>{ BEDOPT.bedLevel=lv.checked; });
+  const fl=$("boflow"); if(fl) fl.addEventListener("change",()=>{ BEDOPT.flowCal=fl.checked; });
 }
 
 // ---- Home and move (2.50) -----------------------------------------------------

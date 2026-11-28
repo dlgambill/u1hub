@@ -139,11 +139,13 @@ function createMock(profile) {
     if (u.pathname === "/server/files/upload" && req.method === "POST") {
       let bytes = 0;
       let head = Buffer.alloc(0);
-      req.on("data", c => { bytes += c.length; if (head.length < 4096) head = Buffer.concat([head, c]).slice(0, 4096); });
+      const body = [];
+      req.on("data", c => { bytes += c.length; if (bytes <= (2 << 20)) body.push(c); else body.length = 0; if (head.length < 4096) head = Buffer.concat([head, c]).slice(0, 4096); });
       req.on("end", () => {
         const m = /filename="([^"]+)"/.exec(head.toString("latin1"));
         const filename = m ? m[1] : "unknown";
         state.uploads.push({ filename, bytes });
+        state.lastUpload = body.length ? Buffer.concat(body) : null;   // 2.51: the bytes of a small upload, to read what was really sent
         state.files.push({ name: filename, size: bytes });
         send(201, { result: { item: { path: filename } } });
       });

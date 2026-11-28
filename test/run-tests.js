@@ -6814,6 +6814,10 @@ async function stopHub() {
   console.log("\n== CONTROLS: chamber light (2.49.0), home and move (2.50.0) ==");
   await require("./controls-checks")(ok, { HUB, REPO, jget, jpost, sleep, mockU1, mockSv, portU1, portSv });
 
+  // 2.51: a different plate at print time; see test/bedplan-checks.js.
+  console.log("\n== SEND OPTIONS: plate / bed temperature, bed level, flow calibration (2.51.0) ==");
+  await require("./bedplan-checks")(ok, { HUB, REPO, jget, jpost, sleep, mockU1, portU1, gcodeDir });
+
   await stopHub();
   await mockU1.close(); await mockSv.close();
   fs.rmSync(tmp, { recursive: true, force: true });

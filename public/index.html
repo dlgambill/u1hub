@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- U1 Print Hub — index v2.50.0 -->
+<!-- U1 Print Hub — index v2.51.0 -->
 <html lang="en">
 <head>
 <meta charset="UTF-8" />
@@ -367,6 +367,15 @@
   .lightrow .pdot{width:8px; height:8px; border-radius:50%; flex:none; background:var(--ink-faint);}
   .lightrow .pdot.on{background:var(--signal); box-shadow:0 0 0 3px color-mix(in srgb, var(--signal) 24%, transparent);}
   .lightrow .lightbtn{margin-left:auto;}
+  /* send options (2.51) - plate, bed temperature, per-print firmware options */
+  .bedopts{display:flex; align-items:center; gap:8px 12px; flex-wrap:wrap; margin:8px 0 2px; font-size:12px;}
+  .bedopts:empty{display:none;}
+  .bedopts .bolabel{color:var(--ink-dim); font-weight:700; letter-spacing:.04em; text-transform:uppercase; font-size:11px;}
+  .bedopts select,.bedopts input[type=number]{font:inherit; font-size:12.5px; color:var(--ink); background:var(--panel-2); border:1px solid var(--field); border-radius:6px; padding:6px 8px; min-height:32px;}
+  .bedopts input[type=number]{width:62px; font-family:var(--mono);}
+  .bedopts .bonote{font-family:var(--mono); font-size:10.5px; color:var(--ink-faint); flex-basis:100%;}
+  .bedopts .bonote.chg{color:var(--signal);}
+  .bedopts label.bochk{display:flex; align-items:center; gap:6px; color:var(--ink-dim); cursor:pointer; min-height:32px;}
   /* home and move panel (2.50) - the stats panel's grid: mono labels, hairline top */
   .movepanel{border-top:1px solid var(--line-soft); padding-top:11px; display:flex; flex-direction:column; gap:9px;}
   .movepanel .mvrow{display:flex; align-items:center; gap:6px; flex-wrap:wrap;}
@@ -733,6 +742,7 @@
       <div class="pstatus" id="autopickst"></div>
       <div class="jthumb-wrap" id="jthumbwrap"><img id="jthumb" alt="plate preview"></div>
       <div class="needstrip" id="needstrip"></div>
+      <div class="bedopts" id="bedopts"></div>
       <div class="nohint" id="nohint"></div>
       <div class="fscolors" id="fscolors"></div>
       <div class="warn" id="warn"></div>
@@ -835,7 +845,7 @@
 })();
 </script>
 
-<script>const VERSION = "2.50.0";</script>
+<script>const VERSION = "2.51.0";</script>
 <script src="app.js"></script>
 <!-- @client-modules -->
 </body>
