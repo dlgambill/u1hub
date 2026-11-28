@@ -6811,7 +6811,7 @@ async function stopHub() {
   await require("./sprint4-checks")(ok);
 
   // 2.49+: hands-on printer controls; see test/controls-checks.js.
-  console.log("\n== CONTROLS: chamber light (2.49.0), home and move (2.50.0) ==");
+  console.log("\n== CONTROLS: chamber light (2.49.0), home and move (2.50.0), calibrate (2.52.0) ==");
   await require("./controls-checks")(ok, { HUB, REPO, jget, jpost, sleep, mockU1, mockSv, portU1, portSv });
 
   // 2.51: a different plate at print time; see test/bedplan-checks.js.

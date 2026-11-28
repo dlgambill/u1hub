@@ -139,6 +139,59 @@ module.exports = async function (ok, t) {
   r = await jpost("/api/motion/jog", { printer: 99, axis: "x", dist: 1 });
   ok(r.status === 400 && /Unknown printer/.test(B(r).error || ""), "move: an unknown printer is a 400", r.body);
 
+  // ================= calibrate (2.52) =================
+  const cals = () => mockU1.state.calRuns;
+  try {
+    ok(C.calScript("mesh").script === "G28\nAUTO_BED_MESH_CALIBRATE TEMP=60" && C.calScript("mesh", 70).script === "G28\nAUTO_BED_MESH_CALIBRATE TEMP=70", "cal: bed mesh homes, then runs the printer's own AUTO_BED_MESH_CALIBRATE at the bed temperature asked for (60 by default)", C.calScript("mesh"));
+    ok(C.calScript("shaper").script === "G28\nSHAPER_CALIBRATE" && C.calScript("offsets").script === "G28\nXYZ_OFFSET_CALIBRATE_ALL", "cal: input shaper and toolhead offsets home first and call the printer's own macros");
+    ok(C.calScript("pid_bed", 80).script === "PID_CALIBRATE HEATER=heater_bed TARGET=80\nSAVE_CONFIG RESTART=0" && C.calScript("pid_t1").script === "PID_CALIBRATE HEATER=extruder TARGET=220\nSAVE_CONFIG RESTART=0" && /HEATER=extruder3 /.test(C.calScript("pid_t4").script), "cal: PID tuning names the right heater (T1 is `extruder`, T4 is `extruder3`) and saves without restarting the firmware");
+    ok(C.calScript("mesh", 500).error && C.calScript("mesh", 60.5).error && C.calScript("pid_t1", 100).error && C.calScript("nope").error && C.calScript("constructor").error, "cal: a temperature outside the routine's range, a fraction, and an unknown routine are refused");
+    ok(C.meshRange({ bed_mesh: { probed_matrix: [[0.02, -0.05], [0.11, 0]] } }) === 0.16 && C.meshRange({}) === null, "cal: the mesh result is the bed's highest minus lowest point");
+  } catch (e) { ok(false, "cal: the pure calibration rules ran without throwing", String(e && e.message)); }
+
+  mockU1.state.printState = "standby"; mockU1.state.filename = ""; mockU1.state.klippy = "ready"; mockU1.state.calRefusal = ""; mockU1.state.calDelayMs = 1500;
+  const maint = async down => jpost("/api/dispatch/maintenance", { printer: UID, down, note: "harness: calibration" });
+  await maint(false);
+  r = await jget("/api/calibrate?printer=" + UID);
+  ok(r.status === 200 && (B(r).routines || []).length === 8 && B(r).routines[0].id === "mesh" && B(r).routines[0].temp && B(r).routines[0].temp.def === 60 && B(r).running === null, "cal: GET /api/calibrate lists the routines the Hub can run, with their temperature ranges", r.body && r.body.routines && r.body.routines.map(x => x.id));
+  let c0 = cals().length;
+  r = await jpost("/api/calibrate", { printer: UID, routine: "mesh", confirm: true });
+  ok(r.status === 409 && B(r).needsOutOfService === true && cals().length === c0, "cal: with the scheduler on, a printer still in service is refused (409) - Dispatch could send it a print mid-routine", r.body);
+  await maint(true);
+  r = await jpost("/api/calibrate", { printer: UID, routine: "mesh" });
+  ok(r.status === 409 && B(r).needsConfirm === true && /bed is clear/.test(B(r).error || "") && cals().length === c0, "cal: without confirm nothing runs - the person has to say the bed is clear", r.body);
+  r = await jpost("/api/calibrate", { printer: UID, routine: "mesh", temp: 500, confirm: true });
+  ok(r.status === 400 && cals().length === c0, "cal: a temperature out of range is a 400 before anything is sent", r.body);
+  mockU1.state.printState = "printing";
+  r = await jpost("/api/calibrate", { printer: UID, routine: "shaper", confirm: true });
+  ok(r.status === 409 && /REFUSED/.test(B(r).error || "") && cals().length === c0, "cal: a printing printer is never calibrated", r.body);
+  mockU1.state.printState = "standby";
+  r = await jpost("/api/calibrate", { printer: UID, routine: "mesh", temp: 65, confirm: true });
+  ok(r.status === 200 && B(r).started === true && B(r).running && B(r).running.routine === "mesh" && B(r).running.temp === 65, "cal: a confirmed routine on an idle, out-of-service printer starts and the answer says what is running", r.body);
+  await until(async () => cals().length > c0, 20);
+  ok(cals().slice(-1)[0] === "G28\nAUTO_BED_MESH_CALIBRATE TEMP=65", "cal: the printer receives exactly the routine's script", cals().slice(-1));
+  r = await jpost("/api/calibrate", { printer: UID, routine: "shaper", confirm: true });
+  ok(r.status === 409 && /already running Bed mesh/.test(B(r).error || ""), "cal: one routine at a time per printer", r.body);
+  k0 = moves(mockU1).length;
+  r = await jpost("/api/motion/jog", { printer: UID, axis: "x", dist: 1 });
+  const gm = await jget("/api/motion?printer=" + UID);
+  ok(r.status === 409 && /a calibration is running/.test(B(r).error || "") && moves(mockU1).length === k0 && B(gm).canMove === false && B(gm).cal && B(gm).cal.running && B(gm).cal.running.label === "Bed mesh",
+    "cal: while it runs the Hub will not jog that printer, and the panel's poll says what is running", [r.body, B(gm).cal]);
+  const fin = await until(async () => { const x = B(await jget("/api/calibrate?printer=" + UID)); return x.last ? x : null; }, 40);
+  ok(fin && fin.running === null && fin.last.ok === true && fin.last.routine === "mesh" && fin.last.note === "bed is flat to within 0.16 mm", "cal: when the printer finishes, the result is kept - and a mesh says how flat the bed measured", fin && fin.last);
+  mockU1.state.calRefusal = "Probe triggered prior to movement"; mockU1.state.calDelayMs = 100;
+  r = await jpost("/api/calibrate", { printer: UID, routine: "offsets", confirm: true });
+  const bad = await until(async () => { const x = B(await jget("/api/calibrate?printer=" + UID)); return x.last && x.last.routine === "offsets" ? x : null; }, 40);
+  ok(r.status === 200 && bad && bad.last.ok === false && bad.last.error === "Probe triggered prior to movement", "cal: a routine the firmware stops comes back as failed with the firmware's reason", bad && bad.last);
+  mockU1.state.calRefusal = "";
+  r = await jpost("/api/calibrate", { printer: UID, routine: "pid_t2", temp: 230, confirm: true });
+  await until(async () => { const x = B(await jget("/api/calibrate?printer=" + UID)); return x.last && x.last.routine === "pid_t2" ? x : null; }, 40);
+  ok(r.status === 200 && cals().slice(-1)[0] === "PID_CALIBRATE HEATER=extruder1 TARGET=230\nSAVE_CONFIG RESTART=0", "cal: PID tune for T2 reaches the printer with its heater and target", cals().slice(-1));
+  r = await jpost("/api/calibrate", { printer: 99, routine: "mesh", confirm: true });
+  ok(r.status === 400, "cal: an unknown printer is a 400", r.body);
+  await maint(false);
+  mockU1.state.calDelayMs = 400;
+
   // ---- the markup draws it (rule 9: an API test is not a reachability test) ----
   const app = fs.readFileSync(path.join(REPO, "public", "app.js"), "utf8");
   ok(/\$\{p\.online && p\.light && controlsOn\(\) \? lightRowHtml\(p\) : ""\}/.test(app), "light: the Dash card draws the light row only for an online printer that has a light");
@@ -148,7 +201,11 @@ module.exports = async function (ok, t) {
   ok(/\.lightrow \.pdot\.on\{/.test(html), "light: the row has its style in the page");
   ok(/if\(!p\.online \|\| busy \|\| p\.klippy \|\| !controlsOn\(\)\) return "";/.test(app) && /\$\{moveBtnHtml\(p, busy\)\}/.test(app), "move: the MOVE button is on the card only for an online, idle printer with a running firmware");
   ok(/\$\{moveBtnHtml\(p, busy\)&&MOVEOPEN\.has\(p\.id\)\?movePanelHtml\(p\.id\):""\}/.test(app), "move: the panel is drawn under the same rule as the button, so it closes when a print starts");
-  ok(/data-home="\$\{id\}" data-axes=/.test(app) && /data-jog="\$\{id\}" data-axis=/.test(app) && /e\.target\.closest\("button\[data-movebtn\],button\[data-home\],button\[data-jog\],button\[data-step\]"\)/.test(app), "move: home, jog and step buttons are drawn and one document listener handles them");
+  ok(/data-home="\$\{id\}" data-axes=/.test(app) && /data-jog="\$\{id\}" data-axis=/.test(app) && /e\.target\.closest\("button\[data-movebtn\],button\[data-home\],button\[data-jog\],button\[data-step\](,button\[data-calrun\])?"\)/.test(app), "move: home, jog and step buttons are drawn and one document listener handles them");
   ok(/Homing Z brings the nozzle to the bed\. Only continue if the bed is clear/.test(app) && /confirm:z/.test(app), "move: Home all / Home Z ask the person about the bed before sending confirm");
   ok(/\.movepanel \.mvb\{[^}]*min-width:44px/.test(html), "move: the panel has its style, with thumb-sized buttons");
+  ok(/calRowHtml\(id, d, act\)\+`<\/div>`;/.test(app) && /data-calsel="\$\{id\}"/.test(app) && /data-calrun="\$\{id\}"/.test(app) && /button\[data-calrun\]/.test(app), "cal: the panel draws the routine menu and a Run button, and the click is handled");
+  ok(/fetch\("\/api\/calibrate\?printer="\+id\)/.test(app) && /info\.routines\.map\(x=>`<option value="\$\{x\.id\}"/.test(app), "cal: the menu is built from the server's list, so the page cannot offer a routine the Hub does not have");
+  ok(/it can't be stopped from the Hub/.test(app) && /The bed must be clear\. /.test(app), "cal: before running, the person is told the bed must be clear and that the Hub cannot stop it");
+  ok(/\.movepanel \.calstate\.bad\{color:var\(--bad\);\}/.test(html), "cal: running, finished and failed each have their own color in the panel");
 };

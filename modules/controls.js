@@ -6,6 +6,8 @@
 //                                     whether the Hub will move it right now
 //   POST /api/motion/home { printer, axes, confirm }   home all / x / y / z / xy
 //   POST /api/motion/jog  { printer, axis, dist }      one relative move (2.50)
+//   GET  /api/calibrate?printer=N     the routines, what is running, the last result
+//   POST /api/calibrate { printer, routine, temp, confirm }   run one (2.52)
 //
 // HOW THE LIGHT WORKS ON A U1 (read from U1 itself on 2026-11-28, not assumed)
 // The printer's object list carries `led cavity_led`, and its config gives it
@@ -33,7 +35,17 @@
 //   * HOMING Z TOUCHES THE BED. Any home that includes Z needs confirm:true,
 //     because only a person can say the bed is clear. Without it the route
 //     answers 409 { needsConfirm } and sends nothing.
-//   * The module keeps no state. The fleet snapshot owns "is the light on"
+//   * CALIBRATION runs the printer's OWN routines (macro names read from a
+//     U1's gcode help on 2026-11-28), one at a time per printer, idle only.
+//     Each takes minutes and probes or shakes the machine, so it needs
+//     confirm:true, and - when the Dispatch scheduler is on - the printer must
+//     be marked out of service first. print_stats stays "standby" while a
+//     routine runs, so nothing else would stop the scheduler from sending
+//     that printer a job in the middle of one. While a routine runs the Hub
+//     will not home or jog that printer either.
+//   * The module keeps no state on disk. A routine in flight is remembered
+//     only in memory: restart the Hub mid-routine and the printer finishes on
+//     its own, the Hub just no longer knows it started one. The fleet snapshot owns "is the light on"
 //     (core/fleet.js `light`); this module asks it to re-read after a change.
 
 "use strict";
@@ -95,6 +107,67 @@ function jogCheck(m, axis, dist) {
   if (target < lo || target > hi)
     return { ok: false, error: axis.toUpperCase() + " would go to " + target + " mm - the printer's range is " + lo + " to " + hi };
   return { ok: true, target };
+}
+
+// ---- calibration (2.52) ----
+// id -> what the panel shows and what is sent. `temp` routines take a whole
+// number of degrees inside [min, max]. Every routine that needs the axes
+// homed starts with G28: the firmware refuses a probe on an unhomed machine,
+// and a Hub restart or a power cycle forgets the homing.
+const nozzle = n => ({
+  label: "PID tune nozzle T" + (n + 1), about: "about 5 minutes · heats the nozzle and saves the result", bed: false,
+  temp: { def: 220, min: 150, max: 300 },
+  script: t => ["PID_CALIBRATE HEATER=extruder" + (n ? n : "") + " TARGET=" + t, "SAVE_CONFIG RESTART=0"]
+});
+const ROUTINES = {
+  mesh: { label: "Bed mesh", about: "about 5 minutes · heats the bed, waits for it to settle, probes it", bed: true,
+    temp: { def: 60, min: 30, max: 110 }, script: t => ["G28", "AUTO_BED_MESH_CALIBRATE TEMP=" + t] },
+  shaper: { label: "Input shaper", about: "a few minutes · shakes the machine and saves the result", bed: true,
+    script: () => ["G28", "SHAPER_CALIBRATE"] },
+  offsets: { label: "Toolhead offsets (all 4)", about: "10 minutes or more · probes X, Y and Z for every head. Nozzles must be clean", bed: true,
+    script: () => ["G28", "XYZ_OFFSET_CALIBRATE_ALL"] },
+  pid_bed: { label: "PID tune bed", about: "about 10 minutes · heats the bed and saves the result", bed: false,
+    temp: { def: 60, min: 40, max: 110 }, script: t => ["PID_CALIBRATE HEATER=heater_bed TARGET=" + t, "SAVE_CONFIG RESTART=0"] },
+  pid_t1: nozzle(0), pid_t2: nozzle(1), pid_t3: nozzle(2), pid_t4: nozzle(3)
+};
+const CAL_TIMEOUT_MS = Math.max(1000, Number(process.env.U1HUB_CAL_TIMEOUT_MS) || 60 * 60000);
+
+// The script for a routine, or { error }. Pure, so the harness checks the
+// exact text for every routine.
+function calScript(id, temp) {
+  const r = Object.prototype.hasOwnProperty.call(ROUTINES, id) ? ROUTINES[id] : null;
+  if (!r) return { error: "routine must be one of: " + Object.keys(ROUTINES).join(", ") };
+  let t = null;
+  if (r.temp) {
+    t = temp === undefined || temp === null || temp === "" ? r.temp.def : Number(temp);
+    if (!Number.isInteger(t) || t < r.temp.min || t > r.temp.max) return { error: r.label + " takes a temperature from " + r.temp.min + " to " + r.temp.max + " degrees" };
+  }
+  return { script: r.script(t).join("\n"), temp: t, label: r.label, bed: r.bed };
+}
+
+// How flat a probed bed is: highest minus lowest point, in mm.
+function meshRange(status) {
+  const pm = status && status.bed_mesh && status.bed_mesh.probed_matrix;
+  const all = Array.isArray(pm) ? pm.flat().filter(n => typeof n === "number") : [];
+  return all.length ? Math.round((Math.max(...all) - Math.min(...all)) * 1000) / 1000 : null;
+}
+
+// One gcode script that may run for many minutes. Node's fetch gives up
+// waiting for headers after 5 minutes, which is shorter than a calibration,
+// so this uses a plain request with its own long limit.
+function longScript(base, script, ms) {
+  return new Promise((resolve, reject) => {
+    const u = new URL(base + "/printer/gcode/script?script=" + encodeURIComponent(script));
+    const mod = u.protocol === "https:" ? require("https") : require("http");
+    const req = mod.request({ protocol: u.protocol, hostname: u.hostname, port: u.port || (u.protocol === "https:" ? 443 : 80), path: u.pathname + u.search, method: "POST", agent: false }, res => {
+      let b = ""; res.setEncoding("utf8"); res.on("data", d => { if (b.length < 4000) b += d; });
+      res.on("end", () => resolve({ ok: res.statusCode < 300, status: res.statusCode, text: b }));
+      res.on("error", reject);
+    });
+    req.setTimeout(ms, () => req.destroy(new Error("no answer after " + Math.round(ms / 60000) + " min")));
+    req.on("error", reject);
+    req.end();
+  });
 }
 
 // The script for a light state. Exported so the harness and the hardware gate
@@ -173,6 +246,16 @@ function register(ctx) {
     }
   });
 
+  // ---- calibration bookkeeping (memory only) ----
+  const CAL = new Map();   // printer index -> { routine, label, temp, startedAt, done, ok, error, note, finishedAt }
+  const calView = i => {
+    const c = CAL.get(i);
+    if (!c) return { running: null, last: null };
+    const v = { routine: c.routine, label: c.label, temp: c.temp, startedAt: c.startedAt };
+    return c.done ? { running: null, last: { ...v, ok: c.ok, error: c.error || null, note: c.note || "", finishedAt: c.finishedAt } } : { running: v, last: null };
+  };
+  const calRunning = i => { const c = CAL.get(i); return !!(c && !c.done); };
+
   // ---- motion ----
   const MOTION_OBJS = ["print_stats", "webhooks", "toolhead"];
   // Ask the printer, then decide. A printer that cannot be asked is refused.
@@ -182,13 +265,15 @@ function register(ctx) {
     let m;
     try { m = motionFrom(await query(printerUrl(hit.p), MOTION_OBJS)); }
     catch (e) { res.status(502).json({ error: "Can't confirm " + hit.p.name + " is idle (" + e.message + ") - refusing to move it." }); return null; }
+    // 2.52: a calibration the Hub started owns the machine until it ends.
+    if (calRunning(hit.i)) { m.canMove = false; m.why = "a calibration is running (" + CAL.get(hit.i).label + ")"; }
     return { ...hit, m, base: printerUrl(hit.p) };
   }
 
   app.get("/api/motion", async (req, res) => {
     const g = await motionGate(req, res, req.query.printer);
     if (!g) return;
-    res.json({ printer: g.i, name: g.p.name, ...g.m, maxStep: JOG_MAX_STEP });
+    res.json({ printer: g.i, name: g.p.name, ...g.m, maxStep: JOG_MAX_STEP, cal: calView(g.i) });
   });
 
   async function run(g, res, script, ms, what) {
@@ -234,7 +319,62 @@ function register(ctx) {
     await run(g, res, jogScript(axis, b.dist), JOG_TIMEOUT_MS, "moving");
   });
 
-  hublog("info", "controls: chamber light at /api/light, motion at /api/motion");
+  // ---- calibration ----
+  const routineList = () => Object.entries(ROUTINES).map(([id, r]) => ({ id, label: r.label, about: r.about, bed: r.bed, temp: r.temp || null }));
+  // Is the scheduler allowed to send this printer work right now? Only the
+  // dispatch module knows; with it off there is no scheduler to worry about.
+  const schedulerCouldSend = i => {
+    if (ctx.features.dispatch === false) return false;
+    try { const f = ctx.use("dispatch.maintenance"); const m = f ? (f() || {}) : null; return m ? !m[String(i)] : false; } catch { return false; }
+  };
+
+  app.get("/api/calibrate", (req, res) => {
+    const hit = printerOf(req.query.printer);
+    if (!hit) return res.status(400).json({ error: "Unknown printer" });
+    res.json({ printer: hit.i, name: hit.p.name, routines: routineList(), needsOutOfService: schedulerCouldSend(hit.i), ...calView(hit.i) });
+  });
+
+  app.post("/api/calibrate", async (req, res) => {
+    const b = req.body || {};
+    const c = calScript(String(b.routine || ""), b.temp);
+    if (c.error) return res.status(400).json({ error: c.error });
+    const g = await motionGate(req, res, b.printer);
+    if (!g) return;
+    if (calRunning(g.i)) return res.status(409).json({ error: g.p.name + " is already running " + CAL.get(g.i).label + " - one routine at a time." });
+    if (!g.m.canMove) return res.status(409).json({ error: "REFUSED: " + g.p.name + " can't be calibrated while " + g.m.why + "." });
+    if (schedulerCouldSend(g.i))
+      return res.status(409).json({ needsOutOfService: true, error: "Mark " + g.p.name + " out of service on Dispatch first. A calibration takes minutes, and the scheduler could send it a print in the middle." });
+    if (b.confirm !== true)
+      return res.status(409).json({ needsConfirm: true, error: c.label + " on " + g.p.name + (c.bed ? " probes or moves over the bed. Confirm the bed is clear." : " heats the machine and takes several minutes. Confirm it is safe to run.") });
+    const rec = { routine: String(b.routine), label: c.label, temp: c.temp, startedAt: Date.now(), done: false, ok: false, error: null, note: "", finishedAt: null };
+    CAL.set(g.i, rec);
+    hublog("info", "controls: " + g.p.name + " calibration started - " + c.label + (c.temp ? " at " + c.temp + " C" : ""));
+    res.json({ ok: true, started: true, printer: g.i, ...calView(g.i) });
+    // The routine runs on the printer; this only waits for its verdict.
+    (async () => {
+      try {
+        const r = await longScript(g.base, c.script, CAL_TIMEOUT_MS);
+        if (!r.ok) {
+          let msg = r.text;
+          try { const j = JSON.parse(r.text); msg = (j && j.error && (j.error.message || j.error)) || r.text; } catch {}
+          rec.error = klippyText(String(msg).replace(/^!!\s*/, "")).slice(0, 200) || ("the printer answered " + r.status);
+        } else {
+          rec.ok = true;
+          if (rec.routine === "mesh") {
+            try { const range = meshRange(await query(g.base, ["bed_mesh"])); if (range !== null) rec.note = "bed is flat to within " + range + " mm"; } catch {}
+          }
+        }
+      } catch (e) {
+        // Lost the connection, not necessarily the routine: say exactly that.
+        rec.error = "the Hub lost track of it (" + e.message + ") - the printer may still be running or may have finished; check its screen";
+      }
+      rec.done = true; rec.finishedAt = Date.now();
+      hublog(rec.ok ? "info" : "warn", "controls: " + g.p.name + " " + rec.label + (rec.ok ? " finished" + (rec.note ? " - " + rec.note : "") : " failed - " + rec.error));
+      try { ctx.sseEmit("calibrate", { printer: g.i, ...calView(g.i) }); } catch {}
+    })();
+  });
+
+  hublog("info", "controls: chamber light at /api/light, motion at /api/motion, calibration at /api/calibrate");
 }
 
-module.exports = { register, lightScript, lightFrom, LIGHT_OBJ, homeScript, jogScript, motionFrom, jogCheck, JOG_MAX_STEP };
+module.exports = { register, lightScript, lightFrom, LIGHT_OBJ, homeScript, jogScript, motionFrom, jogCheck, JOG_MAX_STEP, ROUTINES, calScript, meshRange };

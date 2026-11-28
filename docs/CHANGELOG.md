@@ -77,6 +77,13 @@ printers, and nothing leaves your network unless you turn remote access on.
 
 ---
 
+### 2.52.0 - calibrate from the card
+
+- **Calibrate from the card.** The MOVE panel on an idle printer has a Tune row. Pick a routine and press Run: Bed mesh, Input shaper, Toolhead offsets for all four heads, PID tune for the bed, or PID tune for any one nozzle. These are the printer's own routines, the same ones the touchscreen runs. The Hub starts them and tells you how they ended.
+- **You see it finish.** While a routine runs the panel says which one and how long ago it started. When it ends you get finished or failed, with the printer's own reason if it failed. A bed mesh also tells you how flat the bed measured (highest point minus lowest).
+- **Out of service first.** With the Dispatch scheduler on, a printer has to be marked out of service before the Hub will calibrate it. A printer looks idle while it calibrates, so otherwise the scheduler could send it a print halfway through. The Hub also won't home or jog a printer while its routine is running, and runs one routine at a time per printer.
+- **It asks before it starts, and it can't be stopped from the Hub.** Routines that probe or move over the bed ask you to confirm the bed is clear. Once started, a routine runs to the end on the printer. If the Hub restarts in the middle the printer still finishes, the Hub just won't have the result. (Best practice: calibrate a machine that is clean, clear and out of the schedule. Toolhead offsets measured with plastic on a nozzle are wrong offsets, saved.)
+
 ### 2.51.0 - pick the build plate when you print
 
 - **Pick the build plate when you print.** The Selected job card has a Plate menu. It lists the plates your file's own slicer settings cover (Cool Plate, SuperTack, Smooth PEI, Textured PEI and so on) with the bed temperature each one uses, plus a Custom temperature. Pick one and the print goes out with that bed temperature. No re-slicing.

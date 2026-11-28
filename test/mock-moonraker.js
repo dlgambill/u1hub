@@ -59,6 +59,12 @@ function createMock(profile) {
   state.axisMax = [271, 335, 275];
   state.ledWhite = 0;
   state.dropLedWrites = false;
+  // 2.52: the printer's own calibration routines. Each takes calDelayMs to
+  // answer (a real one takes minutes); calRefusal makes the firmware say no.
+  state.calDelayMs = 400;
+  state.calRefusal = "";
+  state.calRuns = [];
+  state.mesh = [[0.02, -0.05], [0.11, 0.0]];
   // Let go of every parked request (the harness calls this after a stall test).
   state.releaseHeld = () => { for (const r of state.held.splice(0)) { try { r.socket && r.socket.destroy(); } catch {} } };
 
@@ -108,6 +114,7 @@ function createMock(profile) {
       if (want.some(k => k.startsWith("exclude_object"))) status.exclude_object = {};
       if (want.some(k => k === "led cavity_led") && profile === "u1") status["led cavity_led"] = { color_data: [[0, 0, 0, state.ledWhite]] };
       if (want.some(k => k === "toolhead")) status.toolhead = { homed_axes: state.homed, position: [...state.pos, 0], axis_minimum: [...state.axisMin, 0], axis_maximum: [...state.axisMax, 0] };
+      if (want.some(k => k === "bed_mesh")) status.bed_mesh = { profile_name: "default", probed_matrix: state.mesh };
       if (want.some(k => k.startsWith("webhooks"))) status.webhooks = { state: state.klippy, state_message: state.klippyMessage };
       return send(200, { result: { status } });
     }
@@ -235,6 +242,14 @@ function createMock(profile) {
             }
             state.pos = next;
           }
+        }
+      }
+      {
+        const cal = script.split("\n").map(x => x.trim()).find(l => /^(AUTO_BED_MESH_CALIBRATE|SHAPER_CALIBRATE|XYZ_OFFSET_CALIBRATE_ALL|PID_CALIBRATE)\b/.test(l));
+        if (cal) {
+          if (state.calRefusal) return send(400, { error: { code: 400, message: "!! " + state.calRefusal } });
+          state.calRuns.push(script);
+          return void setTimeout(() => send(200, { result: "ok" }), state.calDelayMs);
         }
       }
       if (/^SET_LED\b/.test(script)) {

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- U1 Print Hub — index v2.51.0 -->
+<!-- U1 Print Hub — index v2.52.0 -->
 <html lang="en">
 <head>
 <meta charset="UTF-8" />
@@ -386,6 +386,13 @@
   .movepanel .mvpos b{color:var(--ink); font-weight:600; font-size:13px; letter-spacing:0;}
   .movepanel .mvax.unh b{color:var(--ink-faint); font-weight:400; font-size:11px;}
   .movepanel .jcap{font-family:var(--mono); font-size:10px; color:var(--ink-faint);}
+  /* calibrate row (2.52) */
+  .movepanel .calrow{border-top:1px solid var(--line-soft); padding-top:10px;}
+  .movepanel .calrow select,.movepanel .caltemp{font:inherit; font-size:12.5px; color:var(--ink); background:var(--panel-2); border:1px solid var(--field); border-radius:6px; padding:6px 8px; min-height:32px;}
+  .movepanel .calrow select{flex:1; min-width:0;}
+  .movepanel .caltemp{width:58px; font-family:var(--mono);}
+  .movepanel .calstate{font-family:var(--mono); font-size:11px; line-height:1.4; color:var(--ink-dim);}
+  .movepanel .calstate.run{color:var(--busy);} .movepanel .calstate.ok{color:var(--ok);} .movepanel .calstate.bad{color:var(--bad);}
   .powerrow .pbtn{padding:6px 12px; font-size:12px;}
   .powerrow .pbtn[disabled]{opacity:.4; cursor:not-allowed;}
   .jobloading{display:none; background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:16px;}
@@ -845,7 +852,7 @@
 })();
 </script>
 
-<script>const VERSION = "2.51.0";</script>
+<script>const VERSION = "2.52.0";</script>
 <script src="app.js"></script>
 <!-- @client-modules -->
 </body>

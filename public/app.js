@@ -2762,7 +2762,7 @@ const MOVEOPEN=new Set(), MOVEDATA={}, MOVESTEP={}, MOVEBUSY=new Map();
 const MOVE_STEPS=[0.1,1,10,50];
 function moveBtnHtml(p, busy){
   if(!p.online || busy || p.klippy || !controlsOn()) return "";
-  return `<button class="statsbtn movebtn${MOVEOPEN.has(p.id)?' on':''}" data-movebtn="${p.id}" title="Home and move the axes">MOVE</button>`;
+  return `<button class="statsbtn movebtn${MOVEOPEN.has(p.id)?' on':''}" data-movebtn="${p.id}" title="Home, move and calibrate">MOVE</button>`;
 }
 function movePanelHtml(id){
   const d=MOVEDATA[id], step=MOVESTEP[id]||10, act=MOVEBUSY.get(id);
@@ -2785,8 +2785,58 @@ function movePanelHtml(id){
     `<div class="mvrow"><span class="sname">Home</span>${hb("all","All")}${hb("x","X")}${hb("y","Y")}${hb("z","Z")}</div>`+
     `<div class="mvrow"><span class="sname">Step</span>${MOVE_STEPS.map(s=>`<button class="btn ghost mvb mvstep${s===step?" sel":""}" data-step="${id}" data-mm="${s}"${act?" disabled":""}>${s}</button>`).join("")}<span class="jcap">mm</span></div>`+
     `<div class="mvrow"><span class="sname">Jog</span>${jb("x","-","X−")}${jb("x","+","X+")}${jb("y","-","Y−")}${jb("y","+","Y+")}${jb("z","-","Z−")}${jb("z","+","Z+")}</div>`+
-    `<div class="jcap">Idle printers only · Z+ moves the nozzle and bed apart</div></div>`;
+    `<div class="jcap">Idle printers only · Z+ moves the nozzle and bed apart</div>`+
+    calRowHtml(id, d, act)+`</div>`;
 }
+// ---- Calibrate (2.52) ---------------------------------------------------------
+// The same panel runs the printer's own calibration routines. The list comes
+// from the server (/api/calibrate) so the page never names a routine the Hub
+// cannot run; what is running and how the last one ended ride along with the
+// motion answer the panel already polls.
+const CALINFO={}, CALSEL={}, CALTEMP={};
+function calAgo(ts){ const m=Math.max(0,Math.round((Date.now()-ts)/60000)); return m<1?"just now":m+" min ago"; }
+function calRowHtml(id, d, act){
+  const info=CALINFO[id];
+  if(!info || !info.routines) return "";
+  const sel=CALSEL[id]||info.routines[0].id, r=info.routines.find(x=>x.id===sel)||info.routines[0];
+  const cal=d.cal||{}, off=(act||!d.canMove||cal.running)?" disabled":"";
+  const temp=r.temp?`<input class="caltemp" type="number" inputmode="numeric" min="${r.temp.min}" max="${r.temp.max}" data-caltemp="${id}" value="${esc(CALTEMP[id+":"+r.id]??r.temp.def)}" aria-label="Temperature"${off}><span class="jcap">°C</span>`:"";
+  let line=`<div class="jcap">${esc(r.about)}</div>`;
+  if(cal.running) line=`<div class="calstate run">Running ${esc(cal.running.label)} · started ${calAgo(cal.running.startedAt)} · it can't be stopped from the Hub</div>`;
+  else if(cal.last) line+=`<div class="calstate ${cal.last.ok?"ok":"bad"}">${esc(cal.last.label)} ${cal.last.ok?"finished "+calAgo(cal.last.finishedAt)+(cal.last.note?" · "+esc(cal.last.note):""):"failed: "+esc(cal.last.error||"")}</div>`;
+  return `<div class="mvrow calrow"><span class="sname">Tune</span>`+
+    `<select data-calsel="${id}" aria-label="Calibration routine"${off}>${info.routines.map(x=>`<option value="${x.id}"${x.id===r.id?" selected":""}>${esc(x.label)}</option>`).join("")}</select>`+
+    temp+`<button class="btn ghost mvb calrun" data-calrun="${id}"${off}>Run</button></div>`+line;
+}
+async function fetchCalInfo(id){
+  try{ const r=await fetch("/api/calibrate?printer="+id); const d=await r.json(); if(r.ok && d.routines){ CALINFO[id]=d; paintMove(id); } }catch(e){}
+}
+async function calRun(id){
+  const info=CALINFO[id]; if(!info) return;
+  const r=info.routines.find(x=>x.id===(CALSEL[id]||info.routines[0].id)); if(!r) return;
+  const pp=(FLEET||[]).find(x=>x.id===id), name=pp?pp.name:"this printer";
+  const say=(cls,txt)=>{ const st=$("pst-"+id); if(st){ st.className="pstatus "+cls; st.textContent=txt; } };
+  const body={printer:id, routine:r.id, confirm:true};
+  if(r.temp){
+    const t=parseInt(CALTEMP[id+":"+r.id]??r.temp.def,10);
+    if(!Number.isInteger(t)||t<r.temp.min||t>r.temp.max){ say("err", r.label+" takes "+r.temp.min+" to "+r.temp.max+"°"); return; }
+    body.temp=t;
+  }
+  if(!confirm("Run "+r.label+" on "+name+"?\n\n"+r.about+".\n"+(r.bed?"The bed must be clear. ":"")+"The printer can't be used until it finishes, and it can't be stopped from the Hub.")) return;
+  say("work","Starting "+r.label+"…");
+  try{
+    const x=await fetch("/api/calibrate",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+    const raw=await x.text(); let d; try{ d=JSON.parse(raw); }catch{ d={error:"HTTP "+x.status}; }
+    if(!x.ok||d.error) throw new Error(d.error||("HTTP "+x.status));
+    say("ok", r.label+" is running");
+  }catch(e){ say("err", e.message); }
+  fetchMotion(id);
+}
+document.addEventListener("change", e=>{
+  const t=e.target; if(!t || !t.dataset) return;
+  if(t.dataset.calsel!==undefined){ const id=parseInt(t.dataset.calsel,10); CALSEL[id]=t.value; paintMove(id); }
+  else if(t.dataset.caltemp!==undefined){ const id=parseInt(t.dataset.caltemp,10); const info=CALINFO[id]; const sel=CALSEL[id]||(info&&info.routines[0].id); CALTEMP[id+":"+sel]=t.value; }
+});
 function paintMove(id){ const el=document.getElementById("movepanel-"+id); if(el) el.outerHTML=movePanelHtml(id); }
 async function fetchMotion(id){
   try{
@@ -2823,18 +2873,19 @@ function moveJog(id, axis, sign){
   moveSend(id, "jog:"+axis+sign, "/api/motion/jog", {printer:id, axis, dist}, "Moving "+axis.toUpperCase()+" "+(dist>0?"+":"")+dist+" mm…", "Moved "+axis.toUpperCase()+" "+(dist>0?"+":"")+dist+" mm");
 }
 document.addEventListener("click", e=>{
-  const b=e.target.closest && e.target.closest("button[data-movebtn],button[data-home],button[data-jog],button[data-step]");
+  const b=e.target.closest && e.target.closest("button[data-movebtn],button[data-home],button[data-jog],button[data-step],button[data-calrun]");
   if(!b || b.disabled) return;
   if(b.dataset.movebtn!==undefined){
     const id=parseInt(b.dataset.movebtn,10);
-    if(MOVEOPEN.has(id)) MOVEOPEN.delete(id); else { MOVEOPEN.add(id); fetchMotion(id); }
+    if(MOVEOPEN.has(id)) MOVEOPEN.delete(id); else { MOVEOPEN.add(id); fetchMotion(id); fetchCalInfo(id); }
     renderFleet();
   } else if(b.dataset.home!==undefined) moveHome(parseInt(b.dataset.home,10), b.dataset.axes);
   else if(b.dataset.jog!==undefined) moveJog(parseInt(b.dataset.jog,10), b.dataset.axis, b.dataset.sign);
+  else if(b.dataset.calrun!==undefined) calRun(parseInt(b.dataset.calrun,10));
   else if(b.dataset.step!==undefined){ const id=parseInt(b.dataset.step,10); MOVESTEP[id]=parseFloat(b.dataset.mm); paintMove(id); }
 });
 // An open panel follows the printer (someone may be at the touchscreen too).
-setInterval(()=>{ if(document.hidden) return; MOVEOPEN.forEach(id=>{ if(!MOVEBUSY.has(id) && document.getElementById("movepanel-"+id)) fetchMotion(id); }); }, 3000);
+setInterval(()=>{ if(document.hidden) return; MOVEOPEN.forEach(id=>{ const el=document.getElementById("movepanel-"+id); if(!MOVEBUSY.has(id) && el && !el.contains(document.activeElement)) fetchMotion(id); }); }, 3000);
 
 async function setBed(printer, off){
   const inp=$("bedin-"+printer);
