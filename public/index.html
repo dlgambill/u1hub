@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- U1 Print Hub — index v2.49.0 -->
+<!-- U1 Print Hub — index v2.50.0 -->
 <html lang="en">
 <head>
 <meta charset="UTF-8" />
@@ -367,6 +367,16 @@
   .lightrow .pdot{width:8px; height:8px; border-radius:50%; flex:none; background:var(--ink-faint);}
   .lightrow .pdot.on{background:var(--signal); box-shadow:0 0 0 3px color-mix(in srgb, var(--signal) 24%, transparent);}
   .lightrow .lightbtn{margin-left:auto;}
+  /* home and move panel (2.50) - the stats panel's grid: mono labels, hairline top */
+  .movepanel{border-top:1px solid var(--line-soft); padding-top:11px; display:flex; flex-direction:column; gap:9px;}
+  .movepanel .mvrow{display:flex; align-items:center; gap:6px; flex-wrap:wrap;}
+  .movepanel .sname{font-family:var(--mono); font-size:10.5px; color:var(--ink-faint); width:44px; text-transform:uppercase; letter-spacing:.04em;}
+  .movepanel .mvb{padding:7px 0; min-width:44px; font-family:var(--mono); font-size:12px;}
+  .movepanel .mvstep.sel{color:var(--signal); border-color:var(--signal);}
+  .movepanel .mvpos{display:flex; gap:16px; font-family:var(--mono); font-size:10.5px; color:var(--ink-faint); letter-spacing:.04em;}
+  .movepanel .mvpos b{color:var(--ink); font-weight:600; font-size:13px; letter-spacing:0;}
+  .movepanel .mvax.unh b{color:var(--ink-faint); font-weight:400; font-size:11px;}
+  .movepanel .jcap{font-family:var(--mono); font-size:10px; color:var(--ink-faint);}
   .powerrow .pbtn{padding:6px 12px; font-size:12px;}
   .powerrow .pbtn[disabled]{opacity:.4; cursor:not-allowed;}
   .jobloading{display:none; background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:16px;}
@@ -825,7 +835,7 @@
 })();
 </script>
 
-<script>const VERSION = "2.49.0";</script>
+<script>const VERSION = "2.50.0";</script>
 <script src="app.js"></script>
 <!-- @client-modules -->
 </body>

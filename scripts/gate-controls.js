@@ -8,11 +8,17 @@
 //        state, reads it back, then puts the light back the way it was. Safe
 //        on a printing machine (it only blinks the light once).
 //
+// move:  (2.50) needs an IDLE printer and --yes. Homes X and Y (never Z - only
+//        a person can say the bed is clear), jogs X +10 mm and back with the
+//        Hub's own jog script, and checks the printer's reported position
+//        each time. Refuses to start if the printer is printing or paused.
+//          node scripts/gate-controls.js move http://<printer-ip> --yes
+//
 // Talks to the printer directly, so it needs no Hub, no login and touches no
 // Hub state. Run it by hand and record the result in HANDOFF.md.
 "use strict";
 
-const { lightScript, lightFrom, LIGHT_OBJ } = require("../modules/controls.js");
+const { lightScript, lightFrom, LIGHT_OBJ, homeScript, jogScript, motionFrom, jogCheck } = require("../modules/controls.js");
 
 const [, , what, baseArg] = process.argv;
 const base = String(baseArg || "").replace(/\/+$/, "");
@@ -41,12 +47,37 @@ async function gateLight() {
   ok(after && after.on === before.on, "the light is back the way it was", after);
 }
 
+async function gateMove() {
+  const read = async () => motionFrom(await query(["print_stats", "webhooks", "toolhead"]));
+  let m = await read();
+  ok(m.canMove, "the printer is idle and its firmware is ready (state " + m.state + ")", m.why);
+  if (!m.canMove) return;
+  ok(!!(m.min && m.max), "the printer reports its axis limits", { min: m.min, max: m.max });
+  let r = await script(homeScript("xy"));
+  ok(r.ok, "the printer accepts: " + homeScript("xy"), r.text.slice(0, 200));
+  m = await read();
+  ok(m.homed.includes("x") && m.homed.includes("y"), "X and Y read back as homed", m.homed);
+  if (!m.homed.includes("x") || !m.pos) return;
+  const dist = jogCheck(m, "x", 10).ok ? 10 : -10;
+  const x0 = m.pos[0];
+  r = await script(jogScript("x", dist));
+  ok(r.ok, "the printer accepts the Hub's jog script (X " + dist + ")", r.text.slice(0, 200));
+  await sleep(1500);
+  m = await read();
+  ok(m.pos && Math.abs(m.pos[0] - (x0 + dist)) < 0.05, "X moved " + dist + " mm (" + x0 + " -> " + (m.pos && m.pos[0]) + ")", m.pos);
+  r = await script(jogScript("x", -dist));
+  await sleep(1500);
+  m = await read();
+  ok(r.ok && m.pos && Math.abs(m.pos[0] - x0) < 0.05, "and came back to " + x0, m.pos);
+  console.log("  >>> Z was not homed or moved. Test Home All by hand from the card, with the bed clear.");
+}
+
 (async () => {
-  if (!/^https?:\/\//.test(base) || what !== "light") {
-    console.log("usage: node scripts/gate-controls.js light http://<printer-ip>"); process.exit(2);
-  }
+  const usage = "usage: node scripts/gate-controls.js light http://<printer-ip>\n       node scripts/gate-controls.js move  http://<printer-ip> --yes";
+  if (!/^https?:\/\//.test(base) || !["light", "move"].includes(what)) { console.log(usage); process.exit(2); }
+  if (what === "move" && !process.argv.includes("--yes")) { console.log("move gate MOVES THE TOOLHEAD on an idle printer. Add --yes to run it.\n" + usage); process.exit(2); }
   console.log("\n== gate: " + what + " on " + base + " ==");
-  await gateLight();
+  if (what === "light") await gateLight(); else await gateMove();
   console.log("\n" + pass + " passed, " + fail + " failed\n");
   process.exit(fail ? 1 : 0);
 })().catch(e => { console.error("GATE ERROR: " + e.message); process.exit(1); });

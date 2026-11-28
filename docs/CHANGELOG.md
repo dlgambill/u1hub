@@ -77,6 +77,13 @@ printers, and nothing leaves your network unless you turn remote access on.
 
 ---
 
+### 2.50.0 - home and move from the card
+
+- **Home and move from the card.** An idle printer's card has a MOVE button. It opens a panel with the toolhead's position, Home buttons (All, X, Y, Z), a step size (0.1, 1, 10 or 50 mm) and a button for each direction. It works on any Klipper printer the Hub runs, not only U1s.
+- **Idle printers only.** Before every home or move the Hub asks the printer what it is doing. Printing or paused, it refuses and sends nothing, and the MOVE button isn't on the card at all while a print is running. If the printer can't be asked, the move is refused too.
+- **It stays inside the machine.** A move is checked against the printer's own axis limits before it is sent, an axis has to be homed before it can be jogged, one press moves 100 mm at most, and the Hub never sends Z below 0. If the firmware still says no, the card shows the firmware's reason.
+- **Homing Z asks first.** Home All and Home Z bring the nozzle to the bed, so the Hub asks you to confirm the bed is clear. (Best practice: clear the bed before homing Z. The printer can't see a finished part, and the nozzle will find it.)
+
 ### 2.49.0 - chamber light on the card
 
 - **Chamber light on the card.** Every U1 card on the Dash has a Light row with the light's state and a button to switch it. It works while a print is running, so you can turn the light on to check the camera and off again from anywhere the Hub is reachable.

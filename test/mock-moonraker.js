@@ -50,6 +50,13 @@ function createMock(profile) {
   // read from a real U1, 2026-11-28). dropLedWrites models a firmware that
   // answers 200 to SET_LED and changes nothing, so the Hub's read-back can be
   // shown to catch it.
+  // 2.50: a toolhead that homes and moves like Klipper's: G28 homes, G1 in
+  // relative mode moves, and a move past a limit is refused with Klipper's
+  // own words. Limits are the real U1's (read 2026-11-28).
+  state.homed = "";
+  state.pos = [10, 10, 10];
+  state.axisMin = [0, 0, -6];
+  state.axisMax = [271, 335, 275];
   state.ledWhite = 0;
   state.dropLedWrites = false;
   // Let go of every parked request (the harness calls this after a stall test).
@@ -100,6 +107,7 @@ function createMock(profile) {
       if (want.some(k => k.startsWith("heater_bed"))) status.heater_bed = { temperature: 25, target: 0 };
       if (want.some(k => k.startsWith("exclude_object"))) status.exclude_object = {};
       if (want.some(k => k === "led cavity_led") && profile === "u1") status["led cavity_led"] = { color_data: [[0, 0, 0, state.ledWhite]] };
+      if (want.some(k => k === "toolhead")) status.toolhead = { homed_axes: state.homed, position: [...state.pos, 0], axis_minimum: [...state.axisMin, 0], axis_maximum: [...state.axisMax, 0] };
       if (want.some(k => k.startsWith("webhooks"))) status.webhooks = { state: state.klippy, state_message: state.klippyMessage };
       return send(200, { result: { status } });
     }
@@ -202,6 +210,29 @@ function createMock(profile) {
           ptc.filament_color_rgba[i] = "FFFFFFFF";
           ptc.filament_type[i] = "NONE";
           ptc.filament_vendor[i] = "NONE";
+        }
+      }
+      {
+        // 2.50: motion. One script may hold several lines (the Hub's jog does).
+        let rel = false;
+        for (const line of script.split("\n").map(x => x.trim())) {
+          if (/^G28\b/.test(line)) {
+            const ax = (line.match(/\b[XYZ]\b/gi) || ["X", "Y", "Z"]).map(a => a.toLowerCase());
+            for (const a of ax) { if (!state.homed.includes(a)) state.homed += a; state.pos["xyz".indexOf(a)] = 0; }
+            state.homed = [...state.homed].sort().join("");
+          } else if (/^G91\b/.test(line)) rel = true;
+          else if (/^G90\b/.test(line)) rel = false;
+          else if (/^G[01]\b/.test(line)) {
+            if (state.moveRefusal) return send(400, { error: { code: 400, message: "!! " + state.moveRefusal } });
+            const next = [...state.pos];
+            for (const m of line.matchAll(/\b([XYZ])(-?[0-9.]+)/gi)) {
+              const i = "xyz".indexOf(m[1].toLowerCase());
+              if (!state.homed.includes(m[1].toLowerCase())) return send(400, { error: { code: 400, message: "!! Must home axis first" } });
+              next[i] = rel ? next[i] + Number(m[2]) : Number(m[2]);
+              if (next[i] < state.axisMin[i] || next[i] > state.axisMax[i]) return send(400, { error: { code: 400, message: "!! Move out of range: " + next.join(" ") } });
+            }
+            state.pos = next;
+          }
         }
       }
       if (/^SET_LED\b/.test(script)) {

@@ -2168,7 +2168,7 @@ function renderFleet(){
     card.innerHTML=`
       <div class="top">${p.url
         ? `<a class="pn pnlink" href="${esc(klipperHref(p))}" target="_blank" rel="noopener" title="${esc(klipperTitle(p))}">${esc(p.name)}<span class="pnout">↗</span></a>`
-        : `<span class="pn">${esc(p.name)}</span>`}<span style="display:flex;align-items:center;gap:7px">${p.online?`<button class="statsbtn${STATSOPEN.has(p.id)?' on':''}" data-statsbtn="${p.id}" title="Temps &amp; job stats">▁▂▅</button>`:""}${diskChip(p)}<span class="pill ${pillCls}"><span class="dot"></span>${pillTxt}</span></span></div>
+        : `<span class="pn">${esc(p.name)}</span>`}<span style="display:flex;align-items:center;gap:7px">${p.online?`<button class="statsbtn${STATSOPEN.has(p.id)?' on':''}" data-statsbtn="${p.id}" title="Temps &amp; job stats">▁▂▅</button>`:""}${moveBtnHtml(p, busy)}${diskChip(p)}<span class="pill ${pillCls}"><span class="dot"></span>${pillTxt}</span></span></div>
       ${p.maintenance ? `<div class="maintline">⚒ Out of service${
         p.online && (p.state==="printing"||p.state==="paused") ? " after this print" : ""
       }${p.maintenance.note ? ` — <span class="mnote">${esc(p.maintenance.note)}</span>` : ""}
@@ -2203,7 +2203,8 @@ function renderFleet(){
         }
       </div>
       <div class="pstatus" id="pst-${p.id}"></div>
-      ${p.online&&STATSOPEN.has(p.id)?statsPanelHtml(p.id):""}`;
+      ${p.online&&STATSOPEN.has(p.id)?statsPanelHtml(p.id):""}
+      ${moveBtnHtml(p, busy)&&MOVEOPEN.has(p.id)?movePanelHtml(p.id):""}`;
     wrap.appendChild(card);
   });
   mountCameras();
@@ -2691,6 +2692,90 @@ async function setLight(printer, on){
     if(st2){ st2.className="pstatus err"; st2.textContent=e.message; }
   }
 }
+
+// ---- Home and move (2.50) -----------------------------------------------------
+// A MOVE button on an idle printer's card opens a panel: home buttons, a step
+// size, and one button per direction. The server decides what is allowed (it
+// asks the printer before every move); this panel only draws its answer, so a
+// printer that starts printing greys the buttons on the next look. Clicks are
+// handled by one listener on the document because the panel is redrawn whole.
+const MOVEOPEN=new Set(), MOVEDATA={}, MOVESTEP={}, MOVEBUSY=new Map();
+const MOVE_STEPS=[0.1,1,10,50];
+function moveBtnHtml(p, busy){
+  if(!p.online || busy || p.klippy || !controlsOn()) return "";
+  return `<button class="statsbtn movebtn${MOVEOPEN.has(p.id)?' on':''}" data-movebtn="${p.id}" title="Home and move the axes">MOVE</button>`;
+}
+function movePanelHtml(id){
+  const d=MOVEDATA[id], step=MOVESTEP[id]||10, act=MOVEBUSY.get(id);
+  if(!d) return `<div class="movepanel" id="movepanel-${id}"><span class="jcap">Asking the printer…</span></div>`;
+  if(d.error) return `<div class="movepanel" id="movepanel-${id}"><span class="jcap">${esc(d.error)}</span></div>`;
+  const homed=String(d.homed||"");
+  const off=(act||!d.canMove)?" disabled":"";
+  const hb=(ax,label)=>`<button class="btn ghost mvb${act==="home:"+ax?" busy":""}" data-home="${id}" data-axes="${ax}"${off}>${label}</button>`;
+  const jb=(ax,sign,label)=>{
+    const ok=homed.includes(ax);
+    return `<button class="btn ghost mvb${act==="jog:"+ax+sign?" busy":""}" data-jog="${id}" data-axis="${ax}" data-sign="${sign}"${(act||!d.canMove||!ok)?" disabled":""}${ok?"":` title="Home ${ax.toUpperCase()} first"`}>${label}</button>`;
+  };
+  const pos=["x","y","z"].map((a,i)=>{
+    const ok=homed.includes(a) && d.pos;
+    return `<span class="mvax${ok?"":" unh"}">${a.toUpperCase()} <b>${ok?d.pos[i].toFixed(1):"not homed"}</b></span>`;
+  }).join("");
+  return `<div class="movepanel" id="movepanel-${id}">`+
+    `<div class="mvpos">${pos}</div>`+
+    (d.canMove?"":`<div class="jcap">Can't move it while ${esc(d.why)}.</div>`)+
+    `<div class="mvrow"><span class="sname">Home</span>${hb("all","All")}${hb("x","X")}${hb("y","Y")}${hb("z","Z")}</div>`+
+    `<div class="mvrow"><span class="sname">Step</span>${MOVE_STEPS.map(s=>`<button class="btn ghost mvb mvstep${s===step?" sel":""}" data-step="${id}" data-mm="${s}"${act?" disabled":""}>${s}</button>`).join("")}<span class="jcap">mm</span></div>`+
+    `<div class="mvrow"><span class="sname">Jog</span>${jb("x","-","X−")}${jb("x","+","X+")}${jb("y","-","Y−")}${jb("y","+","Y+")}${jb("z","-","Z−")}${jb("z","+","Z+")}</div>`+
+    `<div class="jcap">Idle printers only · Z+ moves the nozzle and bed apart</div></div>`;
+}
+function paintMove(id){ const el=document.getElementById("movepanel-"+id); if(el) el.outerHTML=movePanelHtml(id); }
+async function fetchMotion(id){
+  try{
+    const r=await fetch("/api/motion?printer="+id);
+    const d=await r.json().catch(()=>({error:"HTTP "+r.status}));
+    MOVEDATA[id]=(!r.ok||d.error)?{error:d.error||("HTTP "+r.status)}:d;
+  }catch(e){ MOVEDATA[id]={error:String(e.message||e)}; }
+  paintMove(id);
+}
+async function moveSend(id, tag, url, body, working, done){
+  if(MOVEBUSY.has(id)) return;
+  const say=(cls,txt)=>{ const st=$("pst-"+id); if(st){ st.className="pstatus "+cls; st.textContent=txt; } };
+  MOVEBUSY.set(id, tag); paintMove(id); say("work", working);
+  try{
+    const r=await fetch(url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+    const raw=await r.text(); let d;
+    try{ d=JSON.parse(raw); }catch{ d={ error:"HTTP "+r.status }; }
+    if(!r.ok||d.error) throw new Error(d.error||("HTTP "+r.status));
+    if(d.pos) MOVEDATA[id]=d;
+    MOVEBUSY.delete(id); paintMove(id); say("ok", d.pending?d.note:done);
+    if(d.pending||!d.pos) fetchMotion(id);
+  }catch(e){
+    MOVEBUSY.delete(id); say("err", e.message); fetchMotion(id);
+  }
+}
+function moveHome(id, axes){
+  const pp=(FLEET||[]).find(x=>x.id===id), name=pp?pp.name:"this printer";
+  const z=axes==="all"||axes==="z";
+  if(z && !confirm("Home "+(axes==="all"?"all axes":"Z")+" on "+name+"?\n\nHoming Z brings the nozzle to the bed. Only continue if the bed is clear.")) return;
+  moveSend(id, "home:"+axes, "/api/motion/home", {printer:id, axes, confirm:z}, "Homing "+(axes==="all"?"all axes":axes.toUpperCase())+"…", "Homed "+(axes==="all"?"all axes":axes.toUpperCase()));
+}
+function moveJog(id, axis, sign){
+  const dist=(sign==="-"?-1:1)*(MOVESTEP[id]||10);
+  moveSend(id, "jog:"+axis+sign, "/api/motion/jog", {printer:id, axis, dist}, "Moving "+axis.toUpperCase()+" "+(dist>0?"+":"")+dist+" mm…", "Moved "+axis.toUpperCase()+" "+(dist>0?"+":"")+dist+" mm");
+}
+document.addEventListener("click", e=>{
+  const b=e.target.closest && e.target.closest("button[data-movebtn],button[data-home],button[data-jog],button[data-step]");
+  if(!b || b.disabled) return;
+  if(b.dataset.movebtn!==undefined){
+    const id=parseInt(b.dataset.movebtn,10);
+    if(MOVEOPEN.has(id)) MOVEOPEN.delete(id); else { MOVEOPEN.add(id); fetchMotion(id); }
+    renderFleet();
+  } else if(b.dataset.home!==undefined) moveHome(parseInt(b.dataset.home,10), b.dataset.axes);
+  else if(b.dataset.jog!==undefined) moveJog(parseInt(b.dataset.jog,10), b.dataset.axis, b.dataset.sign);
+  else if(b.dataset.step!==undefined){ const id=parseInt(b.dataset.step,10); MOVESTEP[id]=parseFloat(b.dataset.mm); paintMove(id); }
+});
+// An open panel follows the printer (someone may be at the touchscreen too).
+setInterval(()=>{ if(document.hidden) return; MOVEOPEN.forEach(id=>{ if(!MOVEBUSY.has(id) && document.getElementById("movepanel-"+id)) fetchMotion(id); }); }, 3000);
 
 async function setBed(printer, off){
   const inp=$("bedin-"+printer);
