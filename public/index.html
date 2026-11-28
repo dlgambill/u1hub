@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- U1 Print Hub — index v2.48.3 -->
+<!-- U1 Print Hub — index v2.49.0 -->
 <html lang="en">
 <head>
 <meta charset="UTF-8" />
@@ -363,6 +363,10 @@
   .powerrow .pdraw{font-family:var(--mono); color:var(--ink); min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
   .powerrow .pdraw .dim{color:var(--ink-faint);}
   .powerrow .pbtns{margin-left:auto; display:flex; gap:6px; flex:none;}
+  /* chamber light row (2.49) - sits on the same line grid as the bed and power rows */
+  .lightrow .pdot{width:8px; height:8px; border-radius:50%; flex:none; background:var(--ink-faint);}
+  .lightrow .pdot.on{background:var(--signal); box-shadow:0 0 0 3px color-mix(in srgb, var(--signal) 24%, transparent);}
+  .lightrow .lightbtn{margin-left:auto;}
   .powerrow .pbtn{padding:6px 12px; font-size:12px;}
   .powerrow .pbtn[disabled]{opacity:.4; cursor:not-allowed;}
   .jobloading{display:none; background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:16px;}
@@ -821,7 +825,7 @@
 })();
 </script>
 
-<script>const VERSION = "2.48.3";</script>
+<script>const VERSION = "2.49.0";</script>
 <script src="app.js"></script>
 <!-- @client-modules -->
 </body>

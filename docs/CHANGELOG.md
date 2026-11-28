@@ -77,6 +77,12 @@ printers, and nothing leaves your network unless you turn remote access on.
 
 ---
 
+### 2.49.0 - chamber light on the card
+
+- **Chamber light on the card.** Every U1 card on the Dash has a Light row with the light's state and a button to switch it. It works while a print is running, so you can turn the light on to check the camera and off again from anywhere the Hub is reachable.
+- **The card shows what the printer says.** After you press the button the Hub reads the light back from the printer and shows that, so the card can't say On while the chamber is dark. If the printer accepts the command and nothing changes, the card says so. The row follows the touchscreen too: switch the light there and the card catches up.
+- **Only where there is a light.** A printer that doesn't report a chamber light (a generic Klipper machine, for example) gets no Light row. The feature can be turned off under Settings, Modules ("Light & machine controls"). (Best practice: read a setting back after you write it. A printer answering OK only means it heard the command.)
+
 ### 2.48.3 - a Supports rule: follow the AI, flexis off
 
 - **Supports: Follow the AI.** Settings, House rules, Supports has a new rule that decides supports for every tuned file. Flexi models print with no supports, whether the Hub spots them by name, by your flexi designer list, or by the Deck's Flexi box, and that includes supports the designer painted. Every other model gets supports only when the AI says it needs them. If the file already has supports, its own support settings are used; if it has none, they are turned on with the AI's settings. When the AI says a model needs no supports, they are turned off, except supports the designer painted, which always stay.

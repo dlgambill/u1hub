@@ -122,6 +122,19 @@ function pauseOrErrorText(ps) {
   return (ps.state === "error" && ps.message) ? String(ps.message).slice(0, 200) : "";
 }
 
+// 2.49: the chamber light. The U1 reports it as Klipper's `led cavity_led`,
+// one white channel: color_data is [[r, g, b, w]] with w from 0 to 1 (read
+// live from U1 on 2026-11-28: [[0,0,0,1.0]] with the light on). A printer
+// with no such object has no light the Hub can switch, and gets null - the
+// card draws no button for it.
+const LIGHT_OBJ = "led cavity_led";
+function lightOf(st) {
+  const led = st && st[LIGHT_OBJ];
+  const cd = led && Array.isArray(led.color_data) ? led.color_data[0] : null;
+  if (!Array.isArray(cd) || typeof cd[3] !== "number") return null;
+  return { on: cd[3] > 0, level: Math.round(Math.max(0, Math.min(1, cd[3])) * 100) };
+}
+
 async function shapeStatus(p, st, base) {
     const ptc = st.print_task_config || {};
     const heads = decodeHeads(ptc);
@@ -184,6 +197,7 @@ async function shapeStatus(p, st, base) {
       layer,
       printDuration: typeof ps.print_duration === "number" ? ps.print_duration : 0,
       bed: (typeof hb.temperature === "number") ? { temp: hb.temperature, target: hb.target || 0 } : null,
+      light: lightOf(st),
       plate,
       heads, mapTable
     };
@@ -192,7 +206,7 @@ async function shapeStatus(p, st, base) {
 
 async function probe(p) {
   const base = printerUrl(p);
-  const url = base + "/printer/objects/query?print_task_config&print_stats&display_status&virtual_sdcard&heater_bed&exclude_object&webhooks";
+  const url = base + "/printer/objects/query?print_task_config&print_stats&display_status&virtual_sdcard&heater_bed&exclude_object&webhooks&" + encodeURIComponent(LIGHT_OBJ);
   try {
     const ctrl = new AbortController();
     const to = setTimeout(() => ctrl.abort(), 3500);
@@ -222,7 +236,8 @@ async function probe(p) {
 // to the same HTTP probe the Hub has always used — worst case is v2.3.0
 // behavior, never worse.
 const FARM_SUB = { print_task_config: null, print_stats: null, display_status: null,
-                   virtual_sdcard: null, heater_bed: null, exclude_object: null, webhooks: null };
+                   virtual_sdcard: null, heater_bed: null, exclude_object: null, webhooks: null,
+                   [LIGHT_OBJ]: null };
 
 const FARMWS = new Map();   // idx -> { ws, status, raw, seenAt, backoff, timer, epoch }
 
@@ -320,7 +335,7 @@ setInterval(() => {
     // has gone quiet used to hold this fetch (and its socket) open forever.
     const ctrl = new AbortController();
     const to = setTimeout(() => ctrl.abort(), RECONCILE_TIMEOUT_MS);
-    fetch(base + "/printer/objects/query?print_task_config&webhooks", { signal: ctrl.signal })
+    fetch(base + "/printer/objects/query?print_task_config&webhooks&" + encodeURIComponent(LIGHT_OBJ), { signal: ctrl.signal })
       .then(r => r.ok ? r.json() : null)
       .then(j => {
         const ptc = j && j.result && j.result.status && j.result.status.print_task_config;
@@ -335,6 +350,14 @@ setInterval(() => {
           const before = JSON.stringify(rec.raw.webhooks || {});
           rec.raw.webhooks = wh;
           if (JSON.stringify(wh) !== before) farmMarkDirty();
+        }
+        // 2.49: the light, in case the socket does not broadcast it (the
+        // touchscreen can switch it too).
+        const led = j && j.result && j.result.status && j.result.status[LIGHT_OBJ];
+        if (led) {
+          const before = JSON.stringify(rec.raw[LIGHT_OBJ] || {});
+          rec.raw[LIGHT_OBJ] = led;
+          if (JSON.stringify(led) !== before) farmMarkDirty();
         }
       }).catch(() => {}).finally(() => clearTimeout(to));
   }
@@ -403,6 +426,28 @@ async function probeCached(p, idx) {
     if (caps && !caps.multiColor) { data.heads = []; data.mapTable = null; }
   }
   return data;
+}
+
+// 2.49: re-read named objects from one printer NOW and put them in front of
+// the next snapshot. A module that has just changed something on a printer
+// (the light) calls this through ctx.requery so the card shows the printer's
+// own answer at once instead of on the next 20 s reconcile. Only objects the
+// fleet already tracks are spliced in. Resolves true when the printer
+// answered.
+async function fleetRequery(idx, objects) {
+  const p = hub.PRINTERS[idx];
+  const names = (objects || []).filter(k => k in FARM_SUB);
+  if (!p || !names.length) return false;
+  try {
+    const r = await hub.fetchWithTimeout(printerUrl(p) + "/printer/objects/query?" + names.map(encodeURIComponent).join("&"), { method: "GET" }, 5000);
+    if (!r.ok) return false;
+    const st = ((await r.json()).result || {}).status || {};
+    const rec = FARMWS.get(Number(idx));
+    if (rec && rec.raw) for (const k of names) if (st[k]) rec.raw[k] = st[k];
+    PROBE_CACHE.delete(Number(idx));
+    farmMarkDirty();
+    return true;
+  } catch { return false; }
 }
 
 async function fleetSnapshot() {
@@ -539,5 +584,5 @@ function sseEmit(name, obj) {
   for (const c of SSE_CLIENTS) { try { c.write(s); } catch {} }
 }
 
-Object.assign(hub, { decodeHeads, farmWsRestart, fileMeta, fleetSnapshot, fleetTick, fleetTickLast: () => TICK_LAST, sseEmit });
+Object.assign(hub, { decodeHeads, farmWsRestart, fileMeta, fleetRequery, fleetSnapshot, fleetTick, fleetTickLast: () => TICK_LAST, sseEmit });
 };

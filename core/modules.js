@@ -61,7 +61,10 @@ const MODULE_TABLE = {
   // so it rides the Hub's tunnel and its password gate. Registered last-ish for
   // the same reason as updates — it provides nothing, and its route is a
   // catch-all under one prefix that must not shadow anything above it.
-  klipper: require("../modules/klipper.js")
+  klipper: require("../modules/klipper.js"),
+  // 2.49: hands-on printer controls from the card - the chamber light today.
+  // Owns no state; every answer is read back from the printer.
+  controls: require("../modules/controls.js")
 };
 
 const CAPS_PROVIDED = new Map();
@@ -153,6 +156,9 @@ const MODULE_CTX = Object.freeze({
   loadout: (idx) => loadoutSnapshot(idx),
   spoolShelf: () => readSpools(BASE_DIR).spools,
   fleet: () => fleetSnapshot(),
+  // 2.49: re-read named status objects from one printer now, so the fleet
+  // shows what a module just changed without waiting for the reconcile.
+  requery: (idx, objects) => (typeof hub.fleetRequery === "function" ? hub.fleetRequery(idx, objects) : Promise.resolve(false)),
   // v2.24: fleet edges. ctx.events.on("print.done", ev => …) — see core/events.js
   // for the event names and payloads. Listeners run inside the poller; keep
   // them quick and never let them throw.

@@ -6810,6 +6810,10 @@ async function stopHub() {
   console.log("\n== SPRINT 4: source-level - one snapshot loop, bounded caches, client ticks (2.45.0) ==");
   await require("./sprint4-checks")(ok);
 
+  // 2.49+: hands-on printer controls; see test/controls-checks.js.
+  console.log("\n== CONTROLS: chamber light (2.49.0) ==");
+  await require("./controls-checks")(ok, { HUB, REPO, jget, jpost, sleep, mockU1, mockSv, portU1, portSv });
+
   await stopHub();
   await mockU1.close(); await mockSv.close();
   fs.rmSync(tmp, { recursive: true, force: true });

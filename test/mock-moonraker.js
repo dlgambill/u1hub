@@ -46,11 +46,17 @@ function createMock(profile) {
   state.klippy = "ready";
   state.klippyMessage = "Printer is ready";
   state.restarts = 0;
+  // 2.49: the U1's chamber light, `led cavity_led`, white channel only (shape
+  // read from a real U1, 2026-11-28). dropLedWrites models a firmware that
+  // answers 200 to SET_LED and changes nothing, so the Hub's read-back can be
+  // shown to catch it.
+  state.ledWhite = 0;
+  state.dropLedWrites = false;
   // Let go of every parked request (the harness calls this after a stall test).
   state.releaseHeld = () => { for (const r of state.held.splice(0)) { try { r.socket && r.socket.destroy(); } catch {} } };
 
   const objectsList = profile === "u1"
-    ? ["webhooks", "print_stats", "display_status", "virtual_sdcard", "heater_bed", "exclude_object", "print_task_config", "extruder", "extruder1", "extruder2", "extruder3"]
+    ? ["webhooks", "print_stats", "display_status", "virtual_sdcard", "heater_bed", "exclude_object", "print_task_config", "extruder", "extruder1", "extruder2", "extruder3", "led cavity_led"]
     : ["webhooks", "print_stats", "display_status", "virtual_sdcard", "heater_bed", "exclude_object", "extruder"];
 
   const ptc = { // U1-only object
@@ -93,6 +99,7 @@ function createMock(profile) {
         ? { progress: 0, file_size: 123456, file_position: 0, file_path: state.filename } : { progress: 0 };
       if (want.some(k => k.startsWith("heater_bed"))) status.heater_bed = { temperature: 25, target: 0 };
       if (want.some(k => k.startsWith("exclude_object"))) status.exclude_object = {};
+      if (want.some(k => k === "led cavity_led") && profile === "u1") status["led cavity_led"] = { color_data: [[0, 0, 0, state.ledWhite]] };
       if (want.some(k => k.startsWith("webhooks"))) status.webhooks = { state: state.klippy, state_message: state.klippyMessage };
       return send(200, { result: { status } });
     }
@@ -196,6 +203,12 @@ function createMock(profile) {
           ptc.filament_type[i] = "NONE";
           ptc.filament_vendor[i] = "NONE";
         }
+      }
+      if (/^SET_LED\b/.test(script)) {
+        if (profile !== "u1" || !/\bLED=cavity_led\b/.test(script))
+          return send(400, { error: { code: 400, message: "!! Unknown led" } });
+        const wm = /\bWHITE=([0-9.]+)/.exec(script);
+        if (wm && !state.dropLedWrites) state.ledWhite = Math.max(0, Math.min(1, Number(wm[1])));
       }
       if (/^SDCARD_PRINT_FILE/.test(script)) {
         state.printState = "printing";

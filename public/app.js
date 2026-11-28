@@ -2184,6 +2184,7 @@ function renderFleet(){
       ${PICKOPEN && PICKOPEN.id===p.id && !busy && heads.length ? colorPopHtml(p) : ""}
       ${p.online?`<div class="bedrow"><span class="bedlabel">Bed</span><span class="bedtemp">${p.bed?Math.round(p.bed.temp)+'° / '+Math.round(p.bed.target)+'°':'—'}</span>`+
         `<input class="bedset" id="bedin-${p.id}" type="number" min="0" max="120" placeholder="°C"><button class="btn ghost bedbtn" data-bed="${p.id}">Set</button><button class="btn ghost bedbtn" data-bed="${p.id}" data-off="1">Off</button></div>`:""}
+      ${p.online && p.light && controlsOn() ? lightRowHtml(p) : ""}
       ${p.plug?powerRowHtml(p, busy):""}
       ${mapHtml}
       ${matchHtml?`<div class="matchrow">${matchHtml}</div>`:""}
@@ -2233,6 +2234,9 @@ function renderFleet(){
   });
   wrap.querySelectorAll("button[data-bed]").forEach(b=>{
     b.addEventListener("click",()=>setBed(parseInt(b.dataset.bed,10), b.dataset.off==="1"));
+  });
+  wrap.querySelectorAll("button[data-light]").forEach(b=>{
+    b.addEventListener("click",()=>setLight(parseInt(b.dataset.light,10), b.dataset.on==="1"));
   });
   wrap.querySelectorAll("button[data-power]").forEach(b=>{
     b.addEventListener("click",()=>setPower(parseInt(b.dataset.power,10), b.dataset.on==="1"));
@@ -2649,6 +2653,45 @@ async function setPower(id, on){
   }catch(e){ if(st){ st.className="pstatus err"; st.textContent=e.message; } }
 }
 
+// ---- Chamber light (2.49) -----------------------------------------------------
+// The fleet record says whether a printer has a light and whether it is on
+// (p.light, null when the printer has none - then no row is drawn). The
+// button asks for the opposite; the card then shows what the printer itself
+// reports back, never what was asked for.
+const LIGHTBUSY=new Set();   // printer ids with a light change in flight
+function controlsOn(){ return !(window.HUB_FEATURES && window.HUB_FEATURES.controls === false); }
+function lightRowHtml(p){
+  const on=!!(p.light && p.light.on);
+  const busy=LIGHTBUSY.has(p.id);
+  return `<div class="bedrow lightrow" data-lightrow="${p.id}">`+
+    `<span class="bedlabel">Light</span><span class="pdot ${on?"on":"off"}"></span>`+
+    `<span class="bedtemp">${on?"On":"Off"}</span>`+
+    `<button class="btn ghost bedbtn lightbtn${busy?" busy":""}" data-light="${p.id}" data-on="${on?"0":"1"}" aria-pressed="${on}"${busy?" disabled":""}>${on?"Turn off":"Turn on"}</button></div>`;
+}
+async function setLight(printer, on){
+  if(LIGHTBUSY.has(printer)) return;
+  const st=$("pst-"+printer);
+  if(st){ st.className="pstatus work"; st.textContent=on?"Turning the light on…":"Turning the light off…"; }
+  LIGHTBUSY.add(printer);
+  const btn=document.querySelector('button[data-light="'+printer+'"]'); if(btn){ btn.disabled=true; btn.classList.add("busy"); }
+  try{
+    const r=await fetch("/api/light",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({printer,on})});
+    const raw=await r.text(); let d;
+    try{ d=JSON.parse(raw); }catch{ d={ error:"HTTP "+r.status }; }
+    if(!r.ok||d.error) throw new Error(d.error||("HTTP "+r.status));
+    const pp=(FLEET||[]).find(x=>x.id===printer); if(pp && d.light) pp.light=d.light;
+    LIGHTBUSY.delete(printer);
+    renderFleet();
+    const st2=$("pst-"+printer);
+    if(st2){ st2.className="pstatus ok"; st2.textContent=d.light&&d.light.on?"Light on":"Light off"; }
+  }catch(e){
+    LIGHTBUSY.delete(printer);
+    renderFleet();
+    const st2=$("pst-"+printer);
+    if(st2){ st2.className="pstatus err"; st2.textContent=e.message; }
+  }
+}
+
 async function setBed(printer, off){
   const inp=$("bedin-"+printer);
   const temp=off?0:parseInt((inp&&inp.value)||"",10);
@@ -2835,7 +2878,7 @@ async function loadConfigUI(){
     const c=await (await fetch("/api/config")).json();
     $("setFolder").value=c.gcodeFolder||"";
     (function(){
-      const LBL={power:"Smart plugs",camera:"Chamber cameras",spools:"Spools & RFID",match:"Spool Match",mixer:"FS Mixer","types-beta":"Printer types (beta)",dispatch:"Dispatch scheduler",slicing:"In-app slicing",resources:"Resource Monitor",updates:"Update notices",klipper:"Printer pages via Hub",spoolman:"Spoolman import",notify:"Phone notifications",advisor:"AI pre-flight",models:"Models (3MF library)",margin:"Worth printing",logbook:"Logbook",timelapse:"Timelapses"};
+      const LBL={power:"Smart plugs",camera:"Chamber cameras",spools:"Spools & RFID",match:"Spool Match",mixer:"FS Mixer","types-beta":"Printer types (beta)",dispatch:"Dispatch scheduler",slicing:"In-app slicing",resources:"Resource Monitor",updates:"Update notices",klipper:"Printer pages via Hub",spoolman:"Spoolman import",notify:"Phone notifications",advisor:"AI pre-flight",models:"Models (3MF library)",margin:"Worth printing",logbook:"Logbook",timelapse:"Timelapses",controls:"Light & machine controls"};
       const cfgF=c.featuresConfig||c.features||{}, liveF=c.features||{};
       const box=$("setFeatures");
       box.innerHTML=Object.keys(cfgF).map(k=>
