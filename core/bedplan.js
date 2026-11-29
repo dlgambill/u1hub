@@ -26,7 +26,22 @@
 //   * S0 (bed off at the end) is never touched
 //   * if the two differ and the file would not change temperature at layer 2,
 //     one  M140 S<other>  is added right after the second ;LAYER_CHANGE
+//   * the slicer's note  ; first_layer_bed_temperature = N  gets bed.initial
+//     too (2.52.2). The printer's file info, and so its touchscreen, read the
+//     bed temperature from that note, not from the M190 - seen on U6, which
+//     showed 65 for a copy that heats to 35.
 // Every other byte of the file passes through untouched, line endings included.
+//
+// WHAT THIS DOES NOT DO, AND SAYS SO (2.52.2)
+// A slicer profile can make its START gcode depend on the plate. Snapmaker's
+// does: for "High Temp Plate" / "Smooth PEI Plate" it homes and meshes with
+// Z_OFFSET -0.07, for the others it does not, and that choice is baked in when
+// the file is sliced. A bed temperature override cannot move a file from one
+// of those branches to the other. bedPlan reads the profile's own template out
+// of the file (machine_start_gcode) and marks each plate whose start gcode
+// would differ from the sliced one (startDiffers), so the page can say so at
+// the moment it is picked. Nothing about any particular profile is assumed: a
+// file whose template never looks at the plate marks nothing.
 "use strict";
 
 const fs = require("fs");
@@ -41,6 +56,26 @@ const PLATES = [
   ["hot_plate_temp", "Smooth PEI / High Temp Plate"],
   ["textured_plate_temp", "Textured PEI Plate"]
 ];
+
+// The names a start-gcode template may use for each plate (curr_bed_type
+// values; the smooth plate goes by two).
+const PLATE_NAMES = {
+  supertack_plate_temp: ["Cool Plate (SuperTack)", "SuperTack Plate"],
+  textured_cool_plate_temp: ["Textured Cool Plate"],
+  cool_plate_temp: ["Cool Plate"],
+  eng_plate_temp: ["Engineering Plate"],
+  hot_plate_temp: ["High Temp Plate", "Smooth PEI Plate"],
+  textured_plate_temp: ["Textured PEI Plate"]
+};
+
+// The plate names a file's start-gcode template branches on. Empty when the
+// template never looks at the plate.
+function startBranchNames(tail) {
+  const tpl = cfgValue(tail, "machine_start_gcode") || "";
+  const names = new Set();
+  for (const m of tpl.matchAll(/curr_bed_type\s*[=!]=\s*\\?"([^"\\]+)\\?"/g)) names.add(m[1].trim());
+  return names;
+}
 
 // curr_bed_type as the slicer writes it -> config key.
 function plateKeyOf(name) {
@@ -89,11 +124,18 @@ function bedPlan(head, tail) {
     const vals = (idx.length ? idx.map(i => list[i]) : list).filter(v => typeof v === "number" && v > 0);
     return vals.length ? Math.max(...vals) : 0;
   };
+  // Which branch of the start gcode a plate lands in: the first name the
+  // template tests for that the plate goes by, or "" for the template's else.
+  const branches = startBranchNames(tail);
+  const branchOf = names => names.find(n => branches.has(n)) || "";
+  const curBranch = branchOf(cur ? [cur] : []);
   const plates = [];
   for (const [key, label] of PLATES) {
     const ini = pick(nums(cfgValue(tail, key + "_initial_layer"))), oth = pick(nums(cfgValue(tail, key)));
     if (!validTemp(ini)) continue;                 // 0 = the filament is not meant for this plate
-    plates.push({ key, label, initial: ini, other: validTemp(oth) ? oth : ini, current: key === curKey });
+    const current = key === curKey;
+    plates.push({ key, label, initial: ini, other: validTemp(oth) ? oth : ini, current,
+      startDiffers: !current && branches.size > 0 && branchOf(PLATE_NAMES[key] || []) !== curBranch });
   }
   const mine = plates.find(p => p.current);
   return { sliced: { plate: cur || null, initial, other: mine && mine.initial === initial ? mine.other : initial }, plates };
@@ -101,6 +143,7 @@ function bedPlan(head, tail) {
 
 // ---- the rewrite ----
 const B_M140 = Buffer.from("M140"), B_M190 = Buffer.from("M190"), B_LAYER = Buffer.from(";LAYER_CHANGE");
+const B_NOTE = Buffer.from("; first_layer_bed_temperature = ");
 const startsAt = (buf, at, end, pat) => at + pat.length <= end && buf.compare(pat, 0, pat.length, at, at + pat.length) === 0;
 
 class BedRewriter {
@@ -119,6 +162,12 @@ class BedRewriter {
       if (m[2] === want) return null;
       this.changed++;
       return Buffer.from(m[1] + want + m[3], "latin1");
+    }
+    if (c === 0x3B && startsAt(buf, s, e, B_NOTE)) {    // the slicer's note the printer's file info reads
+      const m = /^(; first_layer_bed_temperature = )(\d+(?:\.\d+)?)([\s\S]*)$/.exec(buf.toString("latin1", s, e));
+      if (!m || m[2] === String(this.bed.initial)) return null;
+      this.changed++;
+      return Buffer.from(m[1] + this.bed.initial + m[3], "latin1");
     }
     if (c === 0x3B && startsAt(buf, s, e, B_LAYER)) {   // ';LAYER_CHANGE'
       this.layers++;
@@ -194,4 +243,4 @@ async function readEnds(file) {
   } finally { await fh.close(); }
 }
 
-module.exports = { PLATES, BED_MAX, plateKeyOf, cleanBed, bedPlan, BedRewriter, rewriteStream, planRewrite, readEnds };
+module.exports = { PLATE_NAMES, startBranchNames, PLATES, BED_MAX, plateKeyOf, cleanBed, bedPlan, BedRewriter, rewriteStream, planRewrite, readEnds };

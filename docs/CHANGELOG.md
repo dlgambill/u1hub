@@ -77,6 +77,11 @@ printers, and nothing leaves your network unless you turn remote access on.
 
 ---
 
+### 2.52.2 - plate changes say what they can't do, and the touchscreen agrees
+
+- **The touchscreen shows the bed temperature the print will really use.** When you pick another plate, the Hub now also updates the slicer's own note in the copy it sends. The printer reads that note for its file info, so before this the screen could show 65 for a print that heats to 35.
+- **A heads-up when a plate change is only half a change.** Some slicer profiles set the printer up differently for certain plates at the start of the print. Snapmaker's lowers the nozzle a touch for the smooth plate. That is decided when the file is sliced, and a bed temperature change can't move it. The Hub reads the file's own start code, and if the plate you pick would have been set up differently, the Plate row says so right there: only the temperature changes, re-slice to change both. Plates that share the same start code (Textured to SuperTack, for example) get no warning because nothing is missing. (Best practice: a control that can only do part of a job should say which part, at the moment you use it.)
+
 ### 2.52.1 - a finished calibration is no longer called failed
 
 - **A calibration that finished is no longer reported as failed.** Found on the first real bed mesh: the printer's own web server gives up on a long request after a while and answers with an error page, even though the mesh carries on and completes. The Hub read that page as the result and showed "Bed mesh failed". Now it only takes the printer firmware's own answer as a verdict. If the request is cut off, the routine stays "Running" and the Hub watches the printer until it stops working, then reads the printer's console for how it ended: finished (with the mesh flatness), or failed with the firmware's reason. (Best practice: judge a long job by the machine's own state, never by whether the request that started it survived.)

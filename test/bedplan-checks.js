@@ -50,6 +50,18 @@ module.exports = async function (ok, t) {
         "bed: a different temperature for the remaining layers is added once, right after the second layer starts, with the file's own line endings", o.rw.changed);
       o = run("M190 S65\n;LAYER_CHANGE\n;LAYER_CHANGE\nM140 S60\nM140 S0", { initial: 40, other: 45 }, 5);
       ok(o.text === "M190 S40\n;LAYER_CHANGE\n;LAYER_CHANGE\nM140 S45 ; Hub: bed temperature for the remaining layers\nM140 S45\nM140 S0", "bed: a file that already changes temperature at layer 2 gets the new value there too; a last line with no newline survives", o.text);
+      // 2.52.2 - both found on U6 with a real file.
+      const TPL = '; machine_start_gcode = PRINT_START\\nM140 S{bed_temperature_initial_layer_single}\\n{if curr_bed_type==\\"High Temp Plate\\"}\\nG28 Z Z_OFFSET -0.07\\n{else}\\nG28 Z\\n{endif}\\n{if curr_bed_type==\\"Smooth PEI Plate\\"}\\nBED_MESH_CALIBRATE Z_OFFSET=-0.07\\n{else}\\nBED_MESH_CALIBRATE\\n{endif}\n';
+      const p2 = B.bedPlan(BODY, TAIL + TPL), by2 = k => p2.plates.find(p => p.key === k);
+      ok(by2("hot_plate_temp").startDiffers === true && by2("supertack_plate_temp").startDiffers === false && by2("cool_plate_temp").startDiffers === false && by2("textured_plate_temp").startDiffers === false,
+        "bed: a plate whose start gcode this file's own profile sets up differently is marked (smooth, when sliced for textured) - and the ones in the same branch are not", p2.plates.map(p => [p.key, p.startDiffers]));
+      const p3 = B.bedPlan(BODY, TAIL.replace("Textured PEI Plate", "High Temp Plate").replace("hot_plate_temp_initial_layer = 60,80,60,60", "hot_plate_temp_initial_layer = 65,80,65,65") + TPL);
+      ok(p3.plates.find(p => p.key === "hot_plate_temp").current === true && p3.plates.filter(p => !p.current).every(p => p.startDiffers === true), "bed: sliced for the smooth plate, every other plate is the one that differs", p3.plates.map(p => [p.key, p.current, p.startDiffers]));
+      ok(plan.plates.every(p => p.startDiffers === false), "bed: a file whose start gcode never looks at the plate marks nothing - no profile is assumed");
+      const NOTE = GCODE + "; first_layer_bed_temperature = 65\n; first_layer_temperature = 220\n; bed_temperature_formula = by_first_filament\n";
+      o = run(NOTE, { initial: 35, other: 35 }, 9);
+      ok(/^; first_layer_bed_temperature = 35$/m.test(o.text) && /^; first_layer_temperature = 220$/m.test(o.text) && /^; textured_plate_temp_initial_layer = 65,85,65,65$/m.test(o.text) && o.rw.seen === 2 && o.rw.changed === 3,
+        "bed: the slicer's first_layer_bed_temperature note gets the new temperature too (the printer's file info reads it), and no other note is touched", [o.rw.seen, o.rw.changed]);
       const tmpf = path.join(gcodeDir, "bed-plan-pure.gcode");
       fs.writeFileSync(tmpf, GCODE.repeat(400));
       const bed = { initial: 100, other: 110 };
@@ -127,5 +139,7 @@ module.exports = async function (ok, t) {
   ok(/<div class="bedopts" id="bedopts"><\/div>/.test(html) && /\.bedopts select,/.test(html), "bed: the Selected job card has the send-options row and its style");
   ok(/SELECTED=name; MAPSEL=\{\}; renderList\(\); loadBedPlan\(name\);/.test(app) && /BEDOPT=\{plate:"", custom:"", bedLevel:false, flowCal:false\}; renderBedOpts\(\);/.test(app), "bed: selecting a file loads its plan and resets every option to as-sliced");
   ok(/force:!!force,\.\.\.sendOptions\(\)\}/.test(app), "bed: every send from the Dash carries the chosen options");
+  ok(/picked&&picked\.startDiffers\?`<span class="bonote warn">Heads up: /.test(app) && /Only the bed temperature changes here\. Re-slice for that plate to change both\./.test(app) && /\.bedopts \.bonote\.warn\{[^}]*border-left:2px solid var\(--signal\)/.test(html),
+    "bed: picking a plate the file's start gcode treats differently shows, right there, that only the temperature changes");
   ok(/id="bolevel"/.test(app) && /id="boflow"/.test(app) && /The file in the library is not changed/.test(app), "bed: the row draws the plate choice, both checkboxes, and says the library file is untouched");
 };
