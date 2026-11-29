@@ -64,6 +64,16 @@ function createMock(profile) {
   state.calDelayMs = 400;
   state.calRefusal = "";
   state.calRuns = [];
+  // 2.52.1: what U6 really did (2026-11-28). The printer's web server answers
+  // a long request with an HTML error page after calGatewayMs while the
+  // routine carries on; idle_timeout reads "Printing" until it ends, and the
+  // console history (gcode_store) holds what the firmware said. calLateError
+  // makes the routine end with a firmware error after the request was cut off.
+  state.calGatewayMs = 0;
+  state.calLateError = "";
+  state.calBusyUntil = 0;
+  state.gcodeStore = [{ time: 1000, type: "response", message: "!! an old error from before the routine" }];
+  state.storeClock = 2000;
   state.mesh = [[0.02, -0.05], [0.11, 0.0]];
   // Let go of every parked request (the harness calls this after a stall test).
   state.releaseHeld = () => { for (const r of state.held.splice(0)) { try { r.socket && r.socket.destroy(); } catch {} } };
@@ -114,6 +124,7 @@ function createMock(profile) {
       if (want.some(k => k.startsWith("exclude_object"))) status.exclude_object = {};
       if (want.some(k => k === "led cavity_led") && profile === "u1") status["led cavity_led"] = { color_data: [[0, 0, 0, state.ledWhite]] };
       if (want.some(k => k === "toolhead")) status.toolhead = { homed_axes: state.homed, position: [...state.pos, 0], axis_minimum: [...state.axisMin, 0], axis_maximum: [...state.axisMax, 0] };
+      if (want.some(k => k === "idle_timeout")) status.idle_timeout = { state: Date.now() < state.calBusyUntil ? "Printing" : "Idle" };
       if (want.some(k => k === "bed_mesh")) status.bed_mesh = { profile_name: "default", probed_matrix: state.mesh };
       if (want.some(k => k.startsWith("webhooks"))) status.webhooks = { state: state.klippy, state_message: state.klippyMessage };
       return send(200, { result: { status } });
@@ -137,6 +148,7 @@ function createMock(profile) {
       return res.end(body);
     }
 
+    if (u.pathname === "/server/gcode_store") return send(200, { result: { gcode_store: state.gcodeStore } });
     if (u.pathname === "/server/files/upload" && req.method === "POST" && state.stallUpload) {
       req.pause(); state.held.push(req); return;     // a printer that stops reading
     }
@@ -249,6 +261,12 @@ function createMock(profile) {
         if (cal) {
           if (state.calRefusal) return send(400, { error: { code: 400, message: "!! " + state.calRefusal } });
           state.calRuns.push(script);
+          state.calBusyUntil = Date.now() + state.calDelayMs;
+          if (state.calGatewayMs) {
+            const late = state.calLateError;
+            setTimeout(() => state.gcodeStore.push({ time: ++state.storeClock, type: "response", message: late ? "!! " + late : "// Mesh Bed Leveling Complete" }), state.calDelayMs);
+            return void setTimeout(() => { res.writeHead(504, { "Content-Type": "text/html" }); res.end("<html>\r\n<head><title>504 Gateway Time-out</title></head>\r\n<body><center><h1>504 Gateway Time-out</h1></center></body>\r\n</html>"); }, state.calGatewayMs);
+          }
           return void setTimeout(() => send(200, { result: "ok" }), state.calDelayMs);
         }
       }

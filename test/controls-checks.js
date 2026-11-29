@@ -187,6 +187,25 @@ module.exports = async function (ok, t) {
   r = await jpost("/api/calibrate", { printer: UID, routine: "pid_t2", temp: 230, confirm: true });
   await until(async () => { const x = B(await jget("/api/calibrate?printer=" + UID)); return x.last && x.last.routine === "pid_t2" ? x : null; }, 40);
   ok(r.status === 200 && cals().slice(-1)[0] === "PID_CALIBRATE HEATER=extruder1 TARGET=230\nSAVE_CONFIG RESTART=0", "cal: PID tune for T2 reaches the printer with its heater and target", cals().slice(-1));
+  // 2.52.1 - found on U6: the printer's web server cuts a long request off
+  // with an HTML page while the routine runs on and completes.
+  try {
+    ok(C.scriptVerdict({ ok: false, status: 504, text: "<html><head><title>504 Gateway Time-out</title></head></html>" }) === null && C.scriptVerdict({ ok: true, status: 200, text: '{"result":"ok"}' }).ok === true && C.scriptVerdict({ ok: false, status: 400, text: '{"error":{"code":400,"message":"!! Probe triggered prior to movement"}}' }).error === "Probe triggered prior to movement",
+      "cal: only Klipper's own answer is a verdict - an HTML page from the printer's web server says nothing about the routine");
+    ok(C.storeErrors([{ time: 5, message: "!! old" }, { time: 11, message: "// probe at 1,1" }, { time: 12, message: "!! Probe samples exceed tolerance" }], 10).join("|") === "Probe samples exceed tolerance", "cal: the firmware's error lines are read from its console history, only from after the routine began");
+  } catch (e) { ok(false, "cal: the verdict rules ran without throwing", String(e && e.message)); }
+  mockU1.state.calGatewayMs = 300; mockU1.state.calDelayMs = 1800; mockU1.state.calLateError = "";
+  r = await jpost("/api/calibrate", { printer: UID, routine: "mesh", confirm: true });
+  await sleep(900);
+  let mid = B(await jget("/api/calibrate?printer=" + UID));
+  ok(r.status === 200 && mid.running && mid.running.routine === "mesh" && mid.last === null, "cal: after the printer's web server cuts the request off (504 HTML) the routine still shows as running - it is not called failed", mid);
+  let endv = await until(async () => { const x = B(await jget("/api/calibrate?printer=" + UID)); return x.last && x.last.routine === "mesh" ? x : null; }, 60);
+  ok(endv && endv.last.ok === true && endv.last.error === null && endv.last.note === "bed is flat to within 0.16 mm", "cal: the Hub watches the printer until it stops working, then reports it finished - with the mesh result (an old error in the console history is not blamed on it)", endv && endv.last);
+  mockU1.state.calLateError = "Probe samples exceed samples_tolerance";
+  r = await jpost("/api/calibrate", { printer: UID, routine: "shaper", confirm: true });
+  endv = await until(async () => { const x = B(await jget("/api/calibrate?printer=" + UID)); return x.last && x.last.routine === "shaper" ? x : null; }, 60);
+  ok(r.status === 200 && endv && endv.last.ok === false && endv.last.error === "Probe samples exceed samples_tolerance", "cal: a routine that fails after the request was cut off is still reported as failed, with the firmware's reason from its console", endv && endv.last);
+  mockU1.state.calGatewayMs = 0; mockU1.state.calLateError = "";
   r = await jpost("/api/calibrate", { printer: 99, routine: "mesh", confirm: true });
   ok(r.status === 400, "cal: an unknown printer is a 400", r.body);
   await maint(false);

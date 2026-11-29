@@ -77,6 +77,10 @@ printers, and nothing leaves your network unless you turn remote access on.
 
 ---
 
+### 2.52.1 - a finished calibration is no longer called failed
+
+- **A calibration that finished is no longer reported as failed.** Found on the first real bed mesh: the printer's own web server gives up on a long request after a while and answers with an error page, even though the mesh carries on and completes. The Hub read that page as the result and showed "Bed mesh failed". Now it only takes the printer firmware's own answer as a verdict. If the request is cut off, the routine stays "Running" and the Hub watches the printer until it stops working, then reads the printer's console for how it ended: finished (with the mesh flatness), or failed with the firmware's reason. (Best practice: judge a long job by the machine's own state, never by whether the request that started it survived.)
+
 ### 2.52.0 - calibrate from the card
 
 - **Calibrate from the card.** The MOVE panel on an idle printer has a Tune row. Pick a routine and press Run: Bed mesh, Input shaper, Toolhead offsets for all four heads, PID tune for the bed, or PID tune for any one nozzle. These are the printer's own routines, the same ones the touchscreen runs. The Hub starts them and tells you how they ended.

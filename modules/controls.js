@@ -131,6 +131,31 @@ const ROUTINES = {
   pid_t1: nozzle(0), pid_t2: nozzle(1), pid_t3: nozzle(2), pid_t4: nozzle(3)
 };
 const CAL_TIMEOUT_MS = Math.max(1000, Number(process.env.U1HUB_CAL_TIMEOUT_MS) || 60 * 60000);
+// 2.52.1: how often the Hub looks at a printer whose routine outlived the
+// request that started it (see watchRoutine).
+const CAL_POLL_MS = Math.max(50, Number(process.env.U1HUB_CAL_POLL_MS) || 5000);
+
+// The printer's verdict on a finished gcode request, or null when the answer
+// did not come from Klipper at all. Found on U6, 2026-11-28: the U1's own web
+// server gives up on a long request and answers with an HTML error page while
+// the bed mesh carries on and completes. An answer like that says nothing
+// about the routine, so it must not be reported as a failure.
+function scriptVerdict(r) {
+  let j = null;
+  try { j = JSON.parse(r.text); } catch {}
+  if (!j || typeof j !== "object") return null;
+  if (r.ok && j.result !== undefined) return { ok: true };
+  if (j.error) return { ok: false, error: klippyText(String(j.error.message || j.error).replace(/^!!\s*/, "")).slice(0, 200) };
+  return null;
+}
+
+// The firmware's own error lines since a mark, newest last. Klipper prefixes
+// an error with "!!" in the console history Moonraker keeps.
+function storeErrors(store, afterTime) {
+  return (Array.isArray(store) ? store : [])
+    .filter(e => e && typeof e.message === "string" && Number(e.time) > afterTime && /^!!/.test(e.message.trim()))
+    .map(e => klippyText(e.message.trim().replace(/^!!\s*/, "")).slice(0, 200));
+}
 
 // The script for a routine, or { error }. Pure, so the harness checks the
 // exact text for every routine.
@@ -320,6 +345,33 @@ function register(ctx) {
   });
 
   // ---- calibration ----
+  async function gcodeStore(base) {
+    const r = await timed(base + "/server/gcode_store?count=200", { method: "GET" });
+    if (!r.ok) throw new Error("Moonraker " + r.status);
+    return ((await r.json()).result || {}).gcode_store || [];
+  }
+  // Klipper's idle_timeout reads "Printing" for as long as a gcode command is
+  // running, a calibration macro included. Two looks in a row that are not
+  // "Printing" mean the routine has ended; the console history then says
+  // whether it ended with an error.
+  async function watchRoutine(base, mark, startedAt) {
+    let quiet = 0, misses = 0;
+    while (Date.now() - startedAt < CAL_TIMEOUT_MS) {
+      await new Promise(r => setTimeout(r, CAL_POLL_MS));
+      let st;
+      try { st = await query(base, ["idle_timeout", "webhooks"]); misses = 0; }
+      catch { if (++misses >= 12) return { ok: false, error: "the Hub lost contact with the printer during the routine - check its screen for how it ended" }; continue; }
+      const wh = st.webhooks || {};
+      if (wh.state && wh.state !== "ready") return { ok: false, error: "the firmware stopped during the routine: " + klippyText(String(wh.state_message || wh.state)).slice(0, 160) };
+      quiet = (st.idle_timeout || {}).state === "Printing" ? 0 : quiet + 1;
+      if (quiet >= 2) {
+        try { const errs = storeErrors(await gcodeStore(base), mark); return errs.length ? { ok: false, error: errs[errs.length - 1] } : { ok: true }; }
+        catch { return { ok: false, error: "the routine ended, but the Hub could not read how - check the printer's screen" }; }
+      }
+    }
+    return { ok: false, error: "still running after " + Math.round(CAL_TIMEOUT_MS / 60000) + " min - the Hub stopped watching; check the printer's screen" };
+  }
+
   const routineList = () => Object.entries(ROUTINES).map(([id, r]) => ({ id, label: r.label, about: r.about, bed: r.bed, temp: r.temp || null }));
   // Is the scheduler allowed to send this printer work right now? Only the
   // dispatch module knows; with it off there is no scheduler to worry about.
@@ -346,28 +398,28 @@ function register(ctx) {
       return res.status(409).json({ needsOutOfService: true, error: "Mark " + g.p.name + " out of service on Dispatch first. A calibration takes minutes, and the scheduler could send it a print in the middle." });
     if (b.confirm !== true)
       return res.status(409).json({ needsConfirm: true, error: c.label + " on " + g.p.name + (c.bed ? " probes or moves over the bed. Confirm the bed is clear." : " heats the machine and takes several minutes. Confirm it is safe to run.") });
+    // Where the printer's console history stands now, by the printer's own
+    // clock, so only what this routine says is read back later.
+    let mark = 0;
+    try { const s0 = await gcodeStore(g.base); mark = s0.length ? Number(s0[s0.length - 1].time) || 0 : 0; } catch {}
     const rec = { routine: String(b.routine), label: c.label, temp: c.temp, startedAt: Date.now(), done: false, ok: false, error: null, note: "", finishedAt: null };
     CAL.set(g.i, rec);
     hublog("info", "controls: " + g.p.name + " calibration started - " + c.label + (c.temp ? " at " + c.temp + " C" : ""));
     res.json({ ok: true, started: true, printer: g.i, ...calView(g.i) });
     // The routine runs on the printer; this only waits for its verdict.
     (async () => {
-      try {
-        const r = await longScript(g.base, c.script, CAL_TIMEOUT_MS);
-        if (!r.ok) {
-          let msg = r.text;
-          try { const j = JSON.parse(r.text); msg = (j && j.error && (j.error.message || j.error)) || r.text; } catch {}
-          rec.error = klippyText(String(msg).replace(/^!!\s*/, "")).slice(0, 200) || ("the printer answered " + r.status);
-        } else {
-          rec.ok = true;
-          if (rec.routine === "mesh") {
-            try { const range = meshRange(await query(g.base, ["bed_mesh"])); if (range !== null) rec.note = "bed is flat to within " + range + " mm"; } catch {}
-          }
+      let v = null;
+      try { v = scriptVerdict(await longScript(g.base, c.script, CAL_TIMEOUT_MS)); } catch {}
+      // No verdict from Klipper (the request was cut off, or the printer's web
+      // server answered for it): the routine is still the printer's business.
+      // Watch the printer itself until it stops working, then read what it said.
+      if (!v) v = await watchRoutine(g.base, mark, rec.startedAt);
+      if (v.ok) {
+        rec.ok = true;
+        if (rec.routine === "mesh") {
+          try { const range = meshRange(await query(g.base, ["bed_mesh"])); if (range !== null) rec.note = "bed is flat to within " + range + " mm"; } catch {}
         }
-      } catch (e) {
-        // Lost the connection, not necessarily the routine: say exactly that.
-        rec.error = "the Hub lost track of it (" + e.message + ") - the printer may still be running or may have finished; check its screen";
-      }
+      } else rec.error = v.error;
       rec.done = true; rec.finishedAt = Date.now();
       hublog(rec.ok ? "info" : "warn", "controls: " + g.p.name + " " + rec.label + (rec.ok ? " finished" + (rec.note ? " - " + rec.note : "") : " failed - " + rec.error));
       try { ctx.sseEmit("calibrate", { printer: g.i, ...calView(g.i) }); } catch {}
@@ -377,4 +429,4 @@ function register(ctx) {
   hublog("info", "controls: chamber light at /api/light, motion at /api/motion, calibration at /api/calibrate");
 }
 
-module.exports = { register, lightScript, lightFrom, LIGHT_OBJ, homeScript, jogScript, motionFrom, jogCheck, JOG_MAX_STEP, ROUTINES, calScript, meshRange };
+module.exports = { scriptVerdict, storeErrors, register, lightScript, lightFrom, LIGHT_OBJ, homeScript, jogScript, motionFrom, jogCheck, JOG_MAX_STEP, ROUTINES, calScript, meshRange };

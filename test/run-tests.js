@@ -178,6 +178,7 @@ async function stopHub() {
   // short limits so the stall checks take seconds.
   process.env.U1HUB_UPLOAD_IDLE_MS = "1500";
   process.env.U1HUB_PRINTER_TIMEOUT_MS = "3000";
+  process.env.U1HUB_CAL_POLL_MS = "200";   // 2.52.1: watch a cut-off calibration at harness speed
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "u1hub-test-"));
   const hubDir = path.join(tmp, "app");
   stageHub(hubDir);
@@ -6811,7 +6812,7 @@ async function stopHub() {
   await require("./sprint4-checks")(ok);
 
   // 2.49+: hands-on printer controls; see test/controls-checks.js.
-  console.log("\n== CONTROLS: chamber light (2.49.0), home and move (2.50.0), calibrate (2.52.0) ==");
+  console.log("\n== CONTROLS: chamber light (2.49.0), home and move (2.50.0), calibrate (2.52.0, 2.52.1) ==");
   await require("./controls-checks")(ok, { HUB, REPO, jget, jpost, sleep, mockU1, mockSv, portU1, portSv });
 
   // 2.51: a different plate at print time; see test/bedplan-checks.js.
