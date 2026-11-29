@@ -77,6 +77,10 @@ printers, and nothing leaves your network unless you turn remote access on.
 
 ---
 
+### 2.52.3 - the plate heads-up now actually shows
+
+- **The plate heads-up now actually shows.** 2.52.2 added a line under the Plate menu for plates that need a re-slice for a complete change. It was in the page but invisible: its style name collided with an older page-wide rule that hides anything by that name. Renamed, and the harness now checks that nothing page-wide hides it. (Best practice: test that a person can see a message, not only that the page contains it.)
+
 ### 2.52.2 - plate changes say what they can't do, and the touchscreen agrees
 
 - **The touchscreen shows the bed temperature the print will really use.** When you pick another plate, the Hub now also updates the slicer's own note in the copy it sends. The printer reads that note for its file info, so before this the screen could show 65 for a print that heats to 35.

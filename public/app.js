@@ -2742,7 +2742,7 @@ function renderBedOpts(){
     const picked=(BEDPLAN.plates||[]).find(p=>p.key===BEDOPT.plate);
     // 2.52.2: this file's start gcode is different for the picked plate. The
     // Hub changes temperature only, so say what will NOT change, right here.
-    const half=picked&&picked.startDiffers?`<span class="bonote warn">Heads up: this file's start code is set up differently for ${esc(picked.label)} (nozzle height at the first layer). Only the bed temperature changes here. Re-slice for that plate to change both.</span>`:"";
+    const half=picked&&picked.startDiffers?`<span class="bonote half">Heads up: this file's start code is set up differently for ${esc(picked.label)} (nozzle height at the first layer). Only the bed temperature changes here. Re-slice for that plate to change both.</span>`:"";
     plate=`<span class="bolabel">Plate</span><select id="boplate" aria-label="Build plate for this print">${opts.join("")}</select>`+
       (BEDOPT.plate==="custom"?`<input id="bocustom" type="number" min="1" max="120" inputmode="numeric" placeholder="°C" value="${esc(BEDOPT.custom)}" aria-label="Bed temperature">`:"")+
       `<span class="bonote${bed?" chg":""}">${bed?"This print goes out with the bed at "+(bed.initial===bed.other?bed.initial+"°":bed.initial+"° then "+bed.other+"°")+" (sliced for "+s.initial+"°). The file in the library is not changed.":(BEDOPT.plate==="custom"?"Enter a bed temperature from 1 to 120.":"Temperatures come from this file's own slicer settings.")}</span>`+half;

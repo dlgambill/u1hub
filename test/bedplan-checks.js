@@ -139,7 +139,13 @@ module.exports = async function (ok, t) {
   ok(/<div class="bedopts" id="bedopts"><\/div>/.test(html) && /\.bedopts select,/.test(html), "bed: the Selected job card has the send-options row and its style");
   ok(/SELECTED=name; MAPSEL=\{\}; renderList\(\); loadBedPlan\(name\);/.test(app) && /BEDOPT=\{plate:"", custom:"", bedLevel:false, flowCal:false\}; renderBedOpts\(\);/.test(app), "bed: selecting a file loads its plan and resets every option to as-sliced");
   ok(/force:!!force,\.\.\.sendOptions\(\)\}/.test(app), "bed: every send from the Dash carries the chosen options");
-  ok(/picked&&picked\.startDiffers\?`<span class="bonote warn">Heads up: /.test(app) && /Only the bed temperature changes here\. Re-slice for that plate to change both\./.test(app) && /\.bedopts \.bonote\.warn\{[^}]*border-left:2px solid var\(--signal\)/.test(html),
+  ok(/picked&&picked\.startDiffers\?`<span class="bonote half">Heads up: /.test(app) && /Only the bed temperature changes here\. Re-slice for that plate to change both\./.test(app) && /\.bedopts \.bonote\.half\{[^}]*border-left:2px solid var\(--signal\)/.test(html),
     "bed: picking a plate the file's start gcode treats differently shows, right there, that only the temperature changes");
+  // 2.52.3 - seen on Danny's phone: the heads-up was in the page and invisible,
+  // because its class was `warn` and the page already has .warn{display:none}.
+  // Every class on the heads-up must be one no page-wide rule hides.
+  const cls = ((/picked\.startDiffers\?`<span class="([^"]+)">Heads up/.exec(app) || [])[1] || "").split(/\s+/).filter(Boolean);
+  const hidden = cls.filter(c => new RegExp("(^|[\\s,}])\\." + c + "\\{[^}]*display:\\s*none").test(html));
+  ok(cls.length > 0 && hidden.length === 0, "bed: no page-wide style hides the heads-up (each of its classes is checked against the page's own rules)", { classes: cls, hiddenBy: hidden });
   ok(/id="bolevel"/.test(app) && /id="boflow"/.test(app) && /The file in the library is not changed/.test(app), "bed: the row draws the plate choice, both checkboxes, and says the library file is untouched");
 };
