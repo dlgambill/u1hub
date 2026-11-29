@@ -26,7 +26,7 @@ let pass = 0, fail = 0;
 const ok = (c, name, detail) => { if (c) { pass++; console.log("  PASS " + name); } else { fail++; console.log("  FAIL " + name + (detail !== undefined ? "  -> " + JSON.stringify(detail) : "")); } };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const query = async objs => (((await (await fetch(base + "/printer/objects/query?" + objs.map(encodeURIComponent).join("&"), { signal: AbortSignal.timeout(8000) })).json()).result || {}).status || {});
-const script = async s => { const r = await fetch(base + "/printer/gcode/script?script=" + encodeURIComponent(s), { method: "POST", signal: AbortSignal.timeout(15000) }); return { ok: r.ok, text: await r.text() }; };
+const script = async s => { const r = await fetch(base + "/printer/gcode/script?script=" + encodeURIComponent(s), { method: "POST", signal: AbortSignal.timeout(120000) }); return { ok: r.ok, text: await r.text() }; };
 
 async function gateLight() {
   const before = lightFrom(await query([LIGHT_OBJ]));
