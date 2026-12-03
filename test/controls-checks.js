@@ -144,7 +144,8 @@ module.exports = async function (ok, t) {
   try {
     ok(C.calScript("mesh").script === "G28\nAUTO_BED_MESH_CALIBRATE TEMP=60" && C.calScript("mesh", 70).script === "G28\nAUTO_BED_MESH_CALIBRATE TEMP=70", "cal: bed mesh homes, then runs the printer's own AUTO_BED_MESH_CALIBRATE at the bed temperature asked for (60 by default)", C.calScript("mesh"));
     ok(C.calScript("shaper").script === "G28\nSHAPER_CALIBRATE" && C.calScript("offsets").script === "G28\nXYZ_OFFSET_CALIBRATE_ALL", "cal: input shaper and toolhead offsets home first and call the printer's own macros");
-    ok(C.calScript("pid_bed", 80).script === "PID_CALIBRATE HEATER=heater_bed TARGET=80\nSAVE_CONFIG RESTART=0" && C.calScript("pid_t1").script === "PID_CALIBRATE HEATER=extruder TARGET=220\nSAVE_CONFIG RESTART=0" && /HEATER=extruder3 /.test(C.calScript("pid_t4").script), "cal: PID tuning names the right heater (T1 is `extruder`, T4 is `extruder3`) and saves without restarting the firmware");
+    ok(!!C.calScript("pid_bed").error && !Object.keys(C.ROUTINES).includes("pid_bed") && !!C.calScript("mesh", 105).error && !C.calScript("mesh", 100).error, "cal: PID tune for the bed is not offered (a real U1 refuses it: 'PID calibration is not allowed for heater heater_bed'), and a mesh stops at the bed's 100 degree limit");
+    ok(C.calScript("pid_t1").script === "PID_CALIBRATE HEATER=extruder TARGET=220\nSAVE_CONFIG RESTART=0" && /HEATER=extruder3 /.test(C.calScript("pid_t4").script), "cal: PID tuning names the right heater (T1 is `extruder`, T4 is `extruder3`) and saves without restarting the firmware");
     ok(C.calScript("mesh", 500).error && C.calScript("mesh", 60.5).error && C.calScript("pid_t1", 100).error && C.calScript("nope").error && C.calScript("constructor").error, "cal: a temperature outside the routine's range, a fraction, and an unknown routine are refused");
     ok(C.meshRange({ bed_mesh: { probed_matrix: [[0.02, -0.05], [0.11, 0]] } }) === 0.16 && C.meshRange({}) === null, "cal: the mesh result is the bed's highest minus lowest point");
   } catch (e) { ok(false, "cal: the pure calibration rules ran without throwing", String(e && e.message)); }
@@ -153,7 +154,7 @@ module.exports = async function (ok, t) {
   const maint = async down => jpost("/api/dispatch/maintenance", { printer: UID, down, note: "harness: calibration" });
   await maint(false);
   r = await jget("/api/calibrate?printer=" + UID);
-  ok(r.status === 200 && (B(r).routines || []).length === 8 && B(r).routines[0].id === "mesh" && B(r).routines[0].temp && B(r).routines[0].temp.def === 60 && B(r).running === null, "cal: GET /api/calibrate lists the routines the Hub can run, with their temperature ranges", r.body && r.body.routines && r.body.routines.map(x => x.id));
+  ok(r.status === 200 && (B(r).routines || []).length === 7 && B(r).routines[0].id === "mesh" && B(r).routines[0].temp && B(r).routines[0].temp.def === 60 && B(r).running === null, "cal: GET /api/calibrate lists the routines the Hub can run, with their temperature ranges", r.body && r.body.routines && r.body.routines.map(x => x.id));
   let c0 = cals().length;
   r = await jpost("/api/calibrate", { printer: UID, routine: "mesh", confirm: true });
   ok(r.status === 409 && B(r).needsOutOfService === true && cals().length === c0, "cal: with the scheduler on, a printer still in service is refused (409) - Dispatch could send it a print mid-routine", r.body);

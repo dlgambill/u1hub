@@ -151,9 +151,12 @@ async function gateCal(routine, tempArg) {
   const tailLines = (await store()).filter(e => Number(e.time) > mark && !/^(B:|T\d:|ok)/.test(String(e.message).trim())).slice(-8).map(e => "      " + String(e.message).replace(/\n/g, " | ").slice(0, 150));
   console.log("  the printer's last lines:\n" + tailLines.join("\n"));
   if (pidBefore) {
-    const after = await pid();
-    console.log("  saved PID for " + heater + " after:  " + JSON.stringify(after));
-    ok(after && JSON.stringify(after) !== JSON.stringify(pidBefore), "the saved PID values for " + heater + " changed (SAVE_CONFIG RESTART=0 kept the result)", after);
+    // configfile.settings is what the firmware booted with and does not move
+    // until a restart (seen on U7), so the saved result is read from what
+    // SAVE_CONFIG says it wrote.
+    const items = (((await query(["configfile"])).configfile || {}).save_config_pending_items || {})[heater] || null;
+    console.log("  written by SAVE_CONFIG for " + heater + ": " + JSON.stringify(items));
+    ok(v.ok && items && items.pid_Kp !== undefined && Number(items.pid_Kp) !== Number(pidBefore.kp), "SAVE_CONFIG RESTART=0 recorded new PID values for " + heater + " (they differ from the ones it booted with)", items);
     const wh = (await query(["webhooks"])).webhooks || {};
     ok(wh.state === "ready", "the firmware is still ready afterwards (the save did not restart or stop it)", wh);
   }

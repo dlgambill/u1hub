@@ -77,6 +77,11 @@ printers, and nothing leaves your network unless you turn remote access on.
 
 ---
 
+### 2.52.4 - the Tune menu only offers what a U1 will run
+
+- **"PID tune bed" is off the Tune menu.** Tested on a real U1: the printer's firmware refuses to PID-tune its bed ("PID calibration is not allowed for heater 'heater_bed'"). A routine the printer will never run doesn't belong on the menu, so it's gone. PID tune for the nozzles stays - it works, takes about two minutes, runs on a parked head, and saves without restarting the printer.
+- **Bed mesh stops at 100 degrees.** That is the U1 bed's own limit; the menu used to accept up to 110. (Best practice: only offer what was seen to work on the machine.)
+
 ### 2.52.3 - the plate heads-up now actually shows
 
 - **The plate heads-up now actually shows.** 2.52.2 added a line under the Plate menu for plates that need a re-slice for a complete change. It was in the page but invisible: its style name collided with an older page-wide rule that hides anything by that name. Renamed, and the harness now checks that nothing page-wide hides it. (Best practice: test that a person can see a message, not only that the page contains it.)

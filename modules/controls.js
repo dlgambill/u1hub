@@ -115,19 +115,25 @@ function jogCheck(m, axis, dist) {
 // homed starts with G28: the firmware refuses a probe on an unhomed machine,
 // and a Hub restart or a power cycle forgets the homing.
 const nozzle = n => ({
-  label: "PID tune nozzle T" + (n + 1), about: "about 5 minutes · heats the nozzle and saves the result", bed: false,
+  label: "PID tune nozzle T" + (n + 1), about: "about 2 minutes · heats the nozzle and saves the result", bed: false,
   temp: { def: 220, min: 150, max: 300 },
   script: t => ["PID_CALIBRATE HEATER=extruder" + (n ? n : "") + " TARGET=" + t, "SAVE_CONFIG RESTART=0"]
 });
 const ROUTINES = {
   mesh: { label: "Bed mesh", about: "about 5 minutes · heats the bed, waits for it to settle, probes it", bed: true,
-    temp: { def: 60, min: 30, max: 110 }, script: t => ["G28", "AUTO_BED_MESH_CALIBRATE TEMP=" + t] },
+    temp: { def: 60, min: 30, max: 100 }, script: t => ["G28", "AUTO_BED_MESH_CALIBRATE TEMP=" + t] },
   shaper: { label: "Input shaper", about: "a few minutes · shakes the machine and saves the result", bed: true,
     script: () => ["G28", "SHAPER_CALIBRATE"] },
   offsets: { label: "Toolhead offsets (all 4)", about: "10 minutes or more · probes X, Y and Z for every head. Nozzles must be clean", bed: true,
     script: () => ["G28", "XYZ_OFFSET_CALIBRATE_ALL"] },
-  pid_bed: { label: "PID tune bed", about: "about 10 minutes · heats the bed and saves the result", bed: false,
-    temp: { def: 60, min: 40, max: 110 }, script: t => ["PID_CALIBRATE HEATER=heater_bed TARGET=" + t, "SAVE_CONFIG RESTART=0"] },
+  // No "PID tune bed": the U1's firmware refuses it. Run on U7, 2026-12-02:
+  //   PID_CALIBRATE HEATER=heater_bed TARGET=60
+  //   !! PID calibration is not allowed for heater 'heater_bed'
+  // A routine the printer will never run does not belong on the menu. The
+  // nozzles are allowed (T2 on U7: 1.1 minutes on a parked head, new values
+  // written to printer.cfg by SAVE_CONFIG RESTART=0 with no firmware restart).
+  // The bed's own limit there is 100 degrees (heater_bed max_temp), hence the
+  // mesh range above.
   pid_t1: nozzle(0), pid_t2: nozzle(1), pid_t3: nozzle(2), pid_t4: nozzle(3)
 };
 const CAL_TIMEOUT_MS = Math.max(1000, Number(process.env.U1HUB_CAL_TIMEOUT_MS) || 60 * 60000);
