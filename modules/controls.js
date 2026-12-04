@@ -124,8 +124,16 @@ const ROUTINES = {
     temp: { def: 60, min: 30, max: 100 }, script: t => ["G28", "AUTO_BED_MESH_CALIBRATE TEMP=" + t] },
   shaper: { label: "Input shaper", about: "a few minutes · shakes the machine and saves the result", bed: true,
     script: () => ["G28", "SHAPER_CALIBRATE"] },
-  offsets: { label: "Toolhead offsets (all 4)", about: "10 minutes or more · probes X, Y and Z for every head. Nozzles must be clean", bed: true,
-    script: () => ["G28", "XYZ_OFFSET_CALIBRATE_ALL"] },
+  // No "Toolhead offsets": the Hub cannot run it the way the printer does.
+  // Read from U7's own config, 2026-12-03: the firmware's offset calibration
+  // is a staged routine - preheat (nozzles 140, bed 55), then per head heat to
+  // 200 at the discard position, clean the nozzle (automatic, which extrudes
+  // and so needs filament, or by hand), cool to 130 with the fans, and only
+  // then XYZ_OFFSET_CALIBRATE. The one-line XYZ_OFFSET_CALIBRATE_ALL macro the
+  // Hub used to offer skips all of that - cold, uncleaned nozzles on a cold
+  // bed - and still SAVES the result for all four heads. A shortcut that
+  // saves a different answer than the maker's routine does not belong on the
+  // menu; the touchscreen is the place for this one.
   // No "PID tune bed": the U1's firmware refuses it. Run on U7, 2026-12-02:
   //   PID_CALIBRATE HEATER=heater_bed TARGET=60
   //   !! PID calibration is not allowed for heater 'heater_bed'

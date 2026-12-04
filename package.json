@@ -1,6 +1,6 @@
 {
   "name": "u1-print-hub",
-  "version": "2.52.4",
+  "version": "2.52.5",
   "private": true,
   "type": "commonjs",
   "bin": "server.js",

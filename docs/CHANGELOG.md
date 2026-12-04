@@ -77,6 +77,10 @@ printers, and nothing leaves your network unless you turn remote access on.
 
 ---
 
+### 2.52.5 - toolhead offsets stays on the touchscreen
+
+- **Toolhead offsets is off the Tune menu.** The printer's own offset calibration is a staged routine: it heats each nozzle, cleans it, cools it down, and only then measures. The Hub's version went straight to measuring, with cold nozzles that hadn't been cleaned, and still saved the result for all four heads. That can save a different alignment than the printer's own routine would, so it's gone. Run toolhead offsets from the printer's touchscreen. The Tune menu keeps bed mesh, input shaper and nozzle PID tuning, each of which was run on a real U1. (Best practice: don't offer a shortcut of a calibration that saves a different answer than the maker's routine.)
+
 ### 2.52.4 - the Tune menu only offers what a U1 will run
 
 - **"PID tune bed" is off the Tune menu.** Tested on a real U1: the printer's firmware refuses to PID-tune its bed ("PID calibration is not allowed for heater 'heater_bed'"). A routine the printer will never run doesn't belong on the menu, so it's gone. PID tune for the nozzles stays - it works, takes about two minutes, runs on a parked head, and saves without restarting the printer.
