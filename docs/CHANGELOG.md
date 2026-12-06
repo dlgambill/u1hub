@@ -77,6 +77,10 @@ printers, and nothing leaves your network unless you turn remote access on.
 
 ---
 
+### 2.52.6 - gcode links survive a restart
+
+- **Links no longer vanish on a restart.** At startup the Hub re-checks gcode links that versions before 2.40 wrote, because those could point at the wrong 3MF. It was also re-checking every link made since, and dropping any whose gcode name did not match its 3MF - including links made by hand with Link gcode, and the unverified links it keeps (and flags) when Orca saves a file with an unexpected name. Now only the old links are checked. (Best practice: a one-time cleanup should only touch the data it was written for.)
+
 ### 2.52.5 - toolhead offsets stays on the touchscreen
 
 - **Toolhead offsets is off the Tune menu.** The printer's own offset calibration is a staged routine: it heats each nozzle, cleans it, cools it down, and only then measures. The Hub's version went straight to measuring, with cold nozzles that hadn't been cleaned, and still saved the result for all four heads. That can save a different alignment than the printer's own routine would, so it's gone. Run toolhead offsets from the printer's touchscreen. The Tune menu keeps bed mesh, input shaper and nozzle PID tuning, each of which was run on a real U1. (Best practice: don't offer a shortcut of a calibration that saves a different answer than the maker's routine.)

@@ -536,9 +536,18 @@ function register(ctx) {
   // drops anything that fails it rather than carrying a plausible-looking lie
   // forward. Nothing here touches the file on disk - only which shelf item a
   // gcode is credited to.
+  //
+  // 2.52.6: only links WITHOUT a meta entry are judged here - those are the
+  // ones written before 2.40, which is what this check exists for. A link
+  // with meta was written by the current code: manual links are the person's
+  // own call, and unverified watcher links are kept on purpose and flagged in
+  // the UI (see /api/models/open). Judging those too wiped every recent link
+  // that didn't name-match on each restart (15 lost on 2026-12-06, one of
+  // them manual).
   {
     let dropped = 0;
     for (const [gname, rel] of Object.entries(LINKS)) {
+      if (LINKS_META[gname]) continue;
       const id = identity(rel, ATTRS[rel]);
       const hits = id.title
         ? creditFor(gname, [{ key: rel, norm: normName(id.title), name: normName(id.title).replace(/ /g, "") }],

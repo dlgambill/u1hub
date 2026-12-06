@@ -5940,7 +5940,24 @@ async function stopHub() {
     dj = JSON.parse(fs.readFileSync(path.join(hubDir, "dispatch.json"), "utf8"));
     const jj = dj.jobs.find(j => j.id === JID); jj.remaining = 1;      // two of three copies already printed
     fs.writeFileSync(path.join(hubDir, "dispatch.json"), JSON.stringify(dj, null, 2));
+    // 2.52.6: the boot link check judges only pre-2.40 links (no meta).
+    // Three links, none of which name-match their 3MF.
+    const BL = path.join(hubDir, "models-links.json");
+    const bl = fs.existsSync(BL) ? JSON.parse(fs.readFileSync(BL, "utf8")) : { links: {}, meta: {} };
+    bl.links = bl.links || {}; bl.meta = bl.meta || {};
+    bl.links["Boot Legacy Probe x2.gcode"] = "Zed Maker/Alpha Widget/Alpha Widget.3mf";
+    bl.links["Boot Manual Probe x2.gcode"] = "Zed Maker/Alpha Widget/Alpha Widget.3mf";
+    bl.meta["Boot Manual Probe x2.gcode"] = { verified: true, at: Date.now(), type: "u1", manual: true };
+    bl.links["Boot Unverified Probe x2.gcode"] = "Zed Maker/Alpha Widget/Alpha Widget.3mf";
+    bl.meta["Boot Unverified Probe x2.gcode"] = { verified: false, at: Date.now(), type: "u1" };
+    fs.writeFileSync(BL, JSON.stringify(bl, null, 2));
     await startHub(hubDir);
+    {
+      const after = JSON.parse(fs.readFileSync(BL, "utf8"));
+      ok(!after.links["Boot Legacy Probe x2.gcode"], "2.52.6: a pre-2.40 link (no meta) that fails the name match is still dropped at boot", after.links);
+      ok(!!after.links["Boot Manual Probe x2.gcode"] && after.meta["Boot Manual Probe x2.gcode"].manual === true, "2.52.6: a manual link survives a restart even when the names don't match", after.links);
+      ok(!!after.links["Boot Unverified Probe x2.gcode"] && after.meta["Boot Unverified Probe x2.gcode"].verified === false, "2.52.6: an unverified watcher link survives a restart and stays flagged unverified", after.meta);
+    }
     r = await jget("/api/dispatch/plan");
     const pinnedSlot = (r.body.slots || []).find(s => s.job_id === JID && !s.unplannable);
     ok(pinnedSlot && pinnedSlot.printer === 0 && pinnedSlot.pinned === true, "H4: after a restart the plan still honors the pin", pinnedSlot);
