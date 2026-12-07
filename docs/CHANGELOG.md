@@ -77,6 +77,10 @@ printers, and nothing leaves your network unless you turn remote access on.
 
 ---
 
+### 2.52.7 - a house rule for the support top gap
+
+- **Support top gap** joins the Supports group in Settings, House rules. It sets the air gap between the top of a support and the part resting on it, for every file the Hub tunes. A bigger gap makes supports come off easier and leaves a rougher underside. Flexi models keep the gap the designer set, like the other support-shape rules. Off until you set it. (Best practice: change one support setting at a time and judge it on a real print before adding the next.)
+
 ### 2.52.6 - gcode links survive a restart
 
 - **Links no longer vanish on a restart.** At startup the Hub re-checks gcode links that versions before 2.40 wrote, because those could point at the wrong 3MF. It was also re-checking every link made since, and dropping any whose gcode name did not match its 3MF - including links made by hand with Link gcode, and the unverified links it keeps (and flags) when Orca saves a file with an unexpected name. Now only the old links are checked. (Best practice: a one-time cleanup should only touch the data it was written for.)

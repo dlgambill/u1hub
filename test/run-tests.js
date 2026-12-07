@@ -4628,6 +4628,18 @@ async function stopHub() {
       "2.48.1: on a flexi the support shape stays as the designer set it, but the interface fan still applies", fk);
     ok(!!T.normalize("support_material_interface_fan_speed", "101").error && T.normalize("support_material_interface_fan_speed", "-1").value === "-1", "2.48.1: interface fan takes -1 to 100");
   }
+  // 2.52.7: support top Z distance is a house rule
+  {
+    ok(T.normalize("support_top_z_distance", "0.25").value === "0.25" && T.normalize("support_top_z_distance", "0.25 mm").value === "0.25" && !!T.normalize("support_top_z_distance", "2").error,
+      "2.52.7: support top gap takes 0 to 1 mm and refuses the rest");
+    const ps = { enable_support: "1", support_top_z_distance: "0.2", different_settings_to_system: ["", "", "", ""] };
+    const R = T.houseConf({ house: { force: { support_top_z_distance: "0.25" } } });
+    const h = T.houseRules(ps, [], { flexi: { flexi: false }, supportPaint: 0, structural: { is: false }, rules: R });
+    const a = T.applyTuning(ps, h.settings);
+    ok(a.ps.support_top_z_distance === "0.25" && /support_top_z_distance/.test(a.ps.different_settings_to_system[0]), "2.52.7: the house rule writes 0.25 mm and marks it changed so Orca keeps it", a);
+    const hf = T.houseRules(ps, [], { flexi: { flexi: true, why: "test" }, supportPaint: 0, structural: { is: false }, rules: R });
+    ok(!hf.settings.some(r => r.key === "support_top_z_distance"), "2.52.7: a flexi keeps the designer's support gap", hf.settings);
+  }
   // 2.47.13: resolution and arc fitting are house rules
   {
     ok(nz("resolution", "0.025").value === "0.025" && nz("resolution", "0.025 mm").value === "0.025" && !!nz("resolution", "0.5").error && !!nz("resolution", "0").error,
@@ -4812,7 +4824,7 @@ async function stopHub() {
       ok(amod2.modelSystem(H0) === amod2.MODEL_SYSTEM && /infill is yours to choose/.test(amod2.MODEL_SYSTEM) && !/never below/.test(amod2.MODEL_SYSTEM) && !/fixes these/.test(amod2.MODEL_SYSTEM),
         "2.47.10: the AI is told no shop rules when none are set");
       const FKEYS = T.HOUSE_FORCE.map(r => r.key);
-      ok(FKEYS.length === 26 && /* 2.47.13: + resolution, enable_arc_fitting; 2.48.1: + 3 support rules */ T.HOUSE_FORCE.every(r => T.TUNE[r.key] && (!T.TUNE[r.key].filament || r.allSlots)) &&
+      ok(FKEYS.length === 27 && /* 2.47.13: + resolution, enable_arc_fitting; 2.48.1: + 3 support rules; 2.52.7: + support_top_z_distance */ T.HOUSE_FORCE.every(r => T.TUNE[r.key] && (!T.TUNE[r.key].filament || r.allSlots)) &&
          !FKEYS.some(k => ["enable_prime_tower", "sparse_infill_density", "sparse_infill_pattern", "prime_volume", "wipe_tower_extra_rib_length", "prime_tower_brim_width", "brim_object_gap"].includes(k)) &&
          T.HOUSE_FORCE.every(r => r.label && r.explain && /\.$/.test(r.explain) && !r.explain.includes("—") && ["Quality", "Walls & infill", "Supports", "Brim & adhesion", "Speed"].includes(r.group)),
         "2.47.10: the forced rules are TUNE keys only - no per-filament keys, no prime tower switch, none that already has its own rule - each with a group and a one-line explanation", FKEYS);

@@ -86,6 +86,9 @@ const TUNE = {
   // supports on the Grumpy Possum were hard to remove and scarred the part).
   support_interface_spacing:  num(0, 5),
   tree_support_branch_distance_organic: num(0.5, 10),
+  // 2.52.7: gap between the top of a support and the part above it (Danny,
+  // 2026-12-06: house rule 0.25 mm so supports come off cleaner).
+  support_top_z_distance:     num(0, 1),
   support_material_interface_fan_speed: Object.assign(num(-1, 100, { int: true }), { filament: true })
 };
 
@@ -268,6 +271,7 @@ const HOUSE_FORCE = [
   { key: "support_on_build_plate_only", group: "Supports", label: "Supports from the bed only", explain: "Supports only grow up from the bed, never from the part itself." },
   { key: "support_material_interface_fan_speed", group: "Supports", label: "Support interface fan", unit: "%", allSlots: true, explain: "Fan speed while the layers touching the part are printed. 100 cools them fast so supports come off clean. -1 uses the normal fan." },
   { key: "tree_support_branch_distance_organic", group: "Supports", label: "Tree branch spacing", unit: "mm", explain: "How far apart organic tree tips touch the part. Wider leaves fewer, smaller marks." },
+  { key: "support_top_z_distance", group: "Supports", label: "Support top gap", unit: "mm", explain: "Air gap between the top of a support and the part resting on it. Bigger comes off easier but leaves a rougher underside." },
   { key: "support_interface_spacing", group: "Supports", label: "Interface spacing", unit: "mm", explain: "Gap between the lines of the layer that touches the part. Wider is easier to remove, too wide lets overhangs sag." },
   { key: "brim_type", group: "Brim & adhesion", label: "Brim type", explain: "The brim every file gets. With a brim gap set, only Outer only or No brim fit.", names: { auto_brim: "Auto", brim_ears: "Mouse ears", outer_only: "Outer only", inner_only: "Inner only", outer_and_inner: "Outer and inner", no_brim: "No brim" } },
   { key: "brim_width", group: "Brim & adhesion", label: "Brim width", unit: "mm", explain: "How far a brim reaches out from the part." },
@@ -339,7 +343,7 @@ function flexiList(models) {
 // 2.47.1: "print-in-place" alone no longer makes a flexi (Danny, 2026-10-28):
 // a print-in-place hinge or box is not a flexi, and it may need supports.
 const FLEXI_RE = /\b(flexi|flexy|articulated|articulating)\b/i;
-const SUPPORT_KEYS = new Set(["enable_support", "support_type", "support_threshold_angle", "support_on_build_plate_only", "support_interface_spacing", "tree_support_branch_distance_organic"]);
+const SUPPORT_KEYS = new Set(["enable_support", "support_type", "support_threshold_angle", "support_on_build_plate_only", "support_interface_spacing", "tree_support_branch_distance_organic", "support_top_z_distance"]);
 
 // texts: title, file name, part names; designer: the designer folder;
 // designers: the shop's list of designers whose models are flexis.
