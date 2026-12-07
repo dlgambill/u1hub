@@ -1130,7 +1130,7 @@ function register(ctx) {
     // 2.47.1: the shop rules the AI works inside. A blank infill or minimum
     // layer turns that rule off (stored as null); the pattern must be one of
     // Orca's. The flexi designer list is one name per line (or an array).
-    if ("houseInfill" in b || "houseMinLayer" in b || "housePattern" in b || "housePrimeVolume" in b || "houseRibLength" in b || "houseTowerBrim" in b || "houseBrimGap" in b || "housePrimeTower" in b || "houseIdleTemp" in b || "houseSupports" in b) {
+    if ("houseInfill" in b || "houseMinLayer" in b || "housePattern" in b || "housePrimeVolume" in b || "houseRibLength" in b || "houseTowerBrim" in b || "houseBrimGap" in b || "housePrimeTower" in b || "houseIdleTemp" in b || "houseSupports" in b || "houseTrayPrime" in b || "houseTrayPrimeIdle" in b) {
       const h = { ...((next.house && typeof next.house === "object") ? next.house : {}) };
       const cur0 = TUNE.houseConf(next);
       if ("houseInfill" in b) {
@@ -1177,6 +1177,20 @@ function register(ctx) {
         const n = s ? TUNE.normalize("idle_temperature", s) : null;
         if (n && n.error) return { error: "The idle temperature should be a whole number from 0 to 300 °C, or blank to keep each file's" };
         h.idleTemp = n ? Number(n.value) : null;
+      }
+      // 2.53: prime into the waste tray (blank or 0 = off, 1 = on) and how
+      // long a head must sit idle before it is primed (blank = 2 minutes).
+      // Applied at send by core/print.js, to every file, tuned or not.
+      if ("houseTrayPrime" in b) {
+        const s = String(b.houseTrayPrime == null ? "" : b.houseTrayPrime).trim();
+        if (s && s !== "0" && s !== "1") return { error: "Prime into the waste tray should be On, or not set" };
+        h.trayPrime = s === "1" ? "1" : null;
+      }
+      if ("houseTrayPrimeIdle" in b) {
+        const s = String(b.houseTrayPrimeIdle == null ? "" : b.houseTrayPrimeIdle).trim().replace(/\s*min(utes)?$/i, "");
+        const n = Number(s);
+        if (s && (!Number.isInteger(n) || n < 0 || n > 120)) return { error: "The idle time before a tray prime should be a whole number of minutes from 0 to 120, or blank for 2" };
+        h.trayPrimeIdle = s ? n : null;
       }
       // 2.48.3: Supports - "ai" (Follow the AI) or blank (off)
       if ("houseSupports" in b) {
@@ -1741,7 +1755,10 @@ function register(ctx) {
     const r = TUNE.houseConf(m);
     // 2.47.10: force (the forced rules that are on) and forceRules (every one
     // the card can set, with TUNE's range or choices) for the Settings card
-    return { infill: r.infillPct, pattern: r.pattern, minLayer: r.minLayer, primeVolume: r.primeVolume, ribLength: r.ribLength, towerBrim: r.towerBrim, brimGap: r.brimGap, primeTower: r.primeTower, idleTemp: r.idleTemp, supports: r.supports, flexiDesigners: TUNE.flexiList(m), patterns: TUNE.TUNE.sparse_infill_pattern.vals,
+    return { infill: r.infillPct, pattern: r.pattern, minLayer: r.minLayer, primeVolume: r.primeVolume, ribLength: r.ribLength, towerBrim: r.towerBrim, brimGap: r.brimGap, primeTower: r.primeTower, idleTemp: r.idleTemp, supports: r.supports,
+      // 2.53: the tray-prime rule, as stored (null = off / default time)
+      trayPrime: (m.house && m.house.trayPrime === "1") ? "1" : null, trayPrimeIdle: (m.house && Number.isInteger(m.house.trayPrimeIdle)) ? m.house.trayPrimeIdle : null,
+      flexiDesigners: TUNE.flexiList(m), patterns: TUNE.TUNE.sparse_infill_pattern.vals,
       force: r.force, forceRules: TUNE.houseForceMeta() };
   }
   const today = () => new Date().toLocaleDateString("en-CA");

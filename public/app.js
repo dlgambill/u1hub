@@ -2320,12 +2320,12 @@ async function pollJob(jobId, st, start, mapped){
     if(d.error){ if(st){ st.className="pstatus err"; st.textContent=d.error; } return; }
     if(st){
       if(d.phase==="upload" && d.total){ const pct=Math.min(100,Math.round(d.sent/d.total*100)); st.className="pstatus work"; st.innerHTML=pushBar(pct,"Uploading "+pct+"%"); }
-      else if(d.phase==="preparing"){ st.className="pstatus work"; st.innerHTML=pushBar(0,"Setting the bed temperature in the copy…"); }
+      else if(d.phase==="preparing"){ st.className="pstatus work"; st.innerHTML=pushBar(0,"Preparing the copy for this printer…"); }
       else if(d.phase==="mapping"){ st.className="pstatus work"; st.innerHTML=pushBar(100,"Setting head mapping…"); }
       else if(d.phase==="starting"){ st.className="pstatus work"; st.innerHTML=pushBar(100,"Starting print…"); }
     }
     if(d.done){
-      if(st){ st.className="pstatus ok"; st.textContent=(start?"Printing on "+((d.result&&d.result.printer)||""):"Uploaded")+(mapped?" — heads mapped":"")+(d.result&&d.result.bed?" · bed "+d.result.bed.initial+"°":""); }
+      if(st){ st.className="pstatus ok"; st.textContent=(start?"Printing on "+((d.result&&d.result.printer)||""):"Uploaded")+(mapped?" — heads mapped":"")+(d.result&&d.result.bed?" · bed "+d.result.bed.initial+"°":"")+(d.result&&d.result.trayPrime&&d.result.trayPrime.primes?" · "+d.result.trayPrime.primes+" tray prime"+(d.result.trayPrime.primes===1?"":"s"):""); }
       return;
     }
   }

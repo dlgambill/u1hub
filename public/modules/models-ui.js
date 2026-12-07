@@ -1097,6 +1097,9 @@
     ["hrRib", "Prime tower", "Rib length", "wipe_tower_extra_rib_length", "mm", "How far the prime tower's rib walls reach out.", "houseRibLength", "ribLength"],
     ["hrTBrim", "Prime tower", "Tower brim", "prime_tower_brim_width", "mm", "The brim around the prime tower."
       , "houseTowerBrim", "towerBrim"],
+    // 2.53: prime into the waste tray instead of (or as well as) the tower
+    ["hrTray", "Prime tower", "Prime into the waste tray", "", "", "A head that has sat idle is primed into the waste tray before it prints: pushed, cut and wiped by the printer's own routine. Applies to every print the Hub sends, tuned or not, without changing your file. Takes about 15 seconds each time. Skipped for TPU.", "houseTrayPrime", "trayPrime"],
+    ["hrTrayIdle", "Prime tower", "Tray prime after idle", "", "min", "How long a head must sit parked before it gets a tray prime. A head's first use always gets one. Blank is 2 minutes; 0 primes at every head change. (0 to 120)", "houseTrayPrimeIdle", "trayPrimeIdle"],
     ["hrIdle", "Prime tower", "Idle temperature", "idle_temperature", "°C", "What a parked head holds while another prints, for every filament. Match the printing temperature to skip the cool-down and reheat at each swap. 0 uses Orca's standby drop. (0 to 300 °C)", "houseIdleTemp", "idleTemp"]
   ];
   let HR = null, HRSTATE = null;
@@ -1148,6 +1151,7 @@
       for (const sp of HR_SPECIAL.filter(x => x[1] === g)) {
         const input = sp[0] === "hrPattern" ? hrSelect("hrPattern", house.patterns || [], null)
           : sp[0] === "hrTower" ? hrSelect("hrTower", ["0", "1"], { "0": "Off", "1": "On" })   // 2.47.12
+          : sp[0] === "hrTray" ? hrSelect("hrTray", ["1"], { "1": "On" })   // 2.53
           : sp[0] === "hrSupports" ? hrSelect("hrSupports", ["ai"], { ai: "Follow the AI" })   // 2.48.3
           : hrText(sp[0], sp[4]);
         h += hrRow(sp[2], sp[3], input, sp[5], sp[0]);

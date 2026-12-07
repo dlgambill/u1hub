@@ -205,8 +205,12 @@ class BedRewriter {
   }
 }
 
+// 2.53: both take either a bed ({ initial, other }) or a ready line rewriter
+// (anything with push/end - core/trayprime.js chains several into one).
+const asRewriter = x => (x && typeof x.push === "function" ? x : new BedRewriter(x));
+
 function rewriteStream(bed) {
-  const rw = new BedRewriter(bed);
+  const rw = asRewriter(bed);
   const t = new Transform({
     transform(chunk, _e, cb) { for (const b of rw.push(chunk)) this.push(b); cb(); },
     flush(cb) { for (const b of rw.end()) this.push(b); cb(); }
@@ -220,7 +224,7 @@ function rewriteStream(bed) {
 // the Hub nothing to change and the caller must not claim an override.
 function planRewrite(file, bed) {
   return new Promise((resolve, reject) => {
-    const rw = new BedRewriter(bed);
+    const rw = asRewriter(bed);
     let bytes = 0;
     const rs = fs.createReadStream(file, { highWaterMark: 1 << 20 });
     rs.on("data", c => { for (const b of rw.push(c)) bytes += b.length; });

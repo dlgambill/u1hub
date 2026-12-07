@@ -7,7 +7,8 @@ const path = require("path");
 const { Transform } = require("stream");
 const { printerUrl, klippyText } = require("./util.js");
 const { readSpools } = require("./spools.js");
-const { cleanBed, bedPlan, planRewrite, rewriteStream, readEnds } = require("./bedplan.js");
+const { cleanBed, bedPlan, planRewrite, rewriteStream, readEnds, BedRewriter } = require("./bedplan.js");
+const { trayRule, primeFacts, PrimeRewriter, Chain } = require("./trayprime.js");
 
 module.exports = function (hub) {
 const { BASE_DIR, app, dequeueFile, detectCaps, fileContentHash, fmem, hublog, paletteForFile, reqTypeOf, safeFile } = hub;
@@ -345,15 +346,38 @@ app.post("/api/print", async (req, res) => {
   (async () => {
     try {
       let rw = null;
-      if (bed) {                                          // 0) count what the bed rewrite will send
+      // 2.53: the shop's tray-prime rule (Settings, House rules). It lives in
+      // the models block next to the prime tower rules it replaces, and is
+      // read here because every send - Dash, Dispatch, Mark for print - comes
+      // through this route. Only for a printer that reports the U1's
+      // multi-head setup: the routine it adds is that firmware's own macro.
+      const tray = trayRule(((hub.CFG || {}).models || {}).house);
+      const trayOn = tray.on && !!(capsSeen && capsSeen.multiColor);
+      if (bed || trayOn) {                                // 0) count what the rewritten copy will be
         job.phase = "preparing";
-        const plan = await planRewrite(fp, bed);
+        let facts = null;
+        if (trayOn) { try { facts = primeFacts((await readEnds(fp)).tail); } catch { facts = null; } }
+        // The same rewriters, built fresh for the counting pass and again for
+        // the upload, so both produce exactly the same bytes.
+        const build = () => {
+          const b = bed ? new BedRewriter(bed) : null;
+          const pr = facts ? new PrimeRewriter({ idleMin: tray.idleMin, retract: facts.retract, soft: facts.soft }) : null;
+          return { b, pr, chain: new Chain([b, pr]) };
+        };
+        const one = build();
+        const plan = await planRewrite(fp, one.chain);
         // A file with no bed-heating command gives the Hub nothing to change.
         // Sending it and calling that an override would be a lie, so stop.
-        if (!plan.seen) throw new Error("this file never heats the bed (no M140/M190), so there is no bed temperature to change - nothing was sent");
-        if (plan.changed) rw = { bytes: plan.bytes, make: () => rewriteStream(bed) };
-        job.bed = { ...bed, changed: plan.changed };
-        hublog("info", "print: " + name + " -> " + p.name + " with the bed at " + bed.initial + "/" + bed.other + " C (" + plan.changed + " line" + (plan.changed === 1 ? "" : "s") + " rewritten in the copy sent)");
+        if (bed && !one.b.seen) throw new Error("this file never heats the bed (no M140/M190), so there is no bed temperature to change - nothing was sent");
+        if ((one.b && one.b.changed) || (one.pr && one.pr.primes)) rw = { bytes: plan.bytes, make: () => rewriteStream(build().chain) };
+        if (bed) {
+          job.bed = { ...bed, changed: one.b.changed };
+          hublog("info", "print: " + name + " -> " + p.name + " with the bed at " + bed.initial + "/" + bed.other + " C (" + one.b.changed + " line" + (one.b.changed === 1 ? "" : "s") + " rewritten in the copy sent)");
+        }
+        if (one.pr) {
+          job.trayPrime = { idleMin: tray.idleMin, primes: one.pr.primes, first: one.pr.first, changes: one.pr.changes, skipped: one.pr.skipped };
+          hublog("info", "print: " + name + " -> " + p.name + " tray prime: " + one.pr.primes + " of " + one.pr.changes + " head changes (" + one.pr.first + " first use, idle limit " + tray.idleMin + " min" + (one.pr.skipped ? ", " + one.pr.skipped + " left alone - soft filament or no retraction stated" : "") + ")");
+        }
         job.phase = "upload";
       }
       await uploadWithProgress(base, fp, name, job, rw); // 1) upload (with progress)
@@ -411,7 +435,7 @@ app.post("/api/print", async (req, res) => {
         // S5 (2.44): Dispatch holds this copy in flight until it sees it printing.
         try { const started = hub.CAPS_PROVIDED && hub.CAPS_PROVIDED.get("dispatch.printStarted"); if (started) started(Number(printer), name, t.slug); } catch {}
       }
-      job.result = { printer: p.name, started: !!start, mapped: tools.length, bed: job.bed || null, prefs: job.prefs || null };
+      job.result = { printer: p.name, started: !!start, mapped: tools.length, bed: job.bed || null, prefs: job.prefs || null, trayPrime: job.trayPrime || null };
       job.phase = "done"; job.done = true;
     } catch (e) {
       job.error = e.message; job.done = true; job.phase = "error";

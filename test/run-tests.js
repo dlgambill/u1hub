@@ -6848,6 +6848,10 @@ async function stopHub() {
   console.log("\n== SEND OPTIONS: plate / bed temperature, bed level, flow calibration (2.51.0) ==");
   await require("./bedplan-checks")(ok, { HUB, REPO, jget, jpost, sleep, mockU1, portU1, gcodeDir });
 
+  // 2.53: prime into the waste tray after idle; see test/trayprime-checks.js.
+  console.log("\n== TRAY PRIME: a head that sat idle primes into the waste tray (2.53.0) ==");
+  await require("./trayprime-checks")(ok, { HUB, REPO, jget, jpost, sleep, mockU1, portU1, gcodeDir });
+
   await stopHub();
   await mockU1.close(); await mockSv.close();
   fs.rmSync(tmp, { recursive: true, force: true });

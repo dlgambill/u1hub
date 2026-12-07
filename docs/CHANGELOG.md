@@ -77,6 +77,13 @@ printers, and nothing leaves your network unless you turn remote access on.
 
 ---
 
+### 2.53.0 - prime into the waste tray
+
+- **Prime into the waste tray.** A new House rule, with the prime tower rules: when it is on, a head that has sat parked is primed into the waste tray before it prints. It uses the printer's own routine - move over the tray, push out filament, cut it off, wipe the nozzle - so the first lines of the next color start with a full nozzle instead of landing thin or blobby on the part. It works with or without the prime tower.
+- **Only when it matters.** A head gets a tray prime on its first use in a print, and whenever it has been parked for longer than the idle time you set (2 minutes unless you change it). Quick back-and-forth changes are left alone, because each prime takes about 15 seconds and a big multicolor print can change heads hundreds of times. Set the idle time to 0 to prime at every change.
+- **Every print, and your file is untouched.** The rule applies to anything the Hub sends - from the Dash, from the scheduler, tuned or not - and the prime lines are added to the copy that goes to the printer, never to the file in your library. The printer card says how many tray primes went out with each print.
+- **What it leaves alone.** TPU heads are skipped (the routine isn't tuned for soft filament), and so is any file that doesn't say how far the slicer retracts at a head change, because the prime has to end retracted by exactly that much. Printers that aren't U1s are never touched. (Best practice: prime by how long the nozzle has sat hot, since that is what makes it ooze, and tune the time from a real print.)
+
 ### 2.52.7 - a house rule for the support top gap
 
 - **Support top gap** joins the Supports group in Settings, House rules. It sets the air gap between the top of a support and the part resting on it, for every file the Hub tunes. A bigger gap makes supports come off easier and leaves a rougher underside. Flexi models keep the gap the designer set, like the other support-shape rules. Off until you set it. (Best practice: change one support setting at a time and judge it on a real print before adding the next.)
