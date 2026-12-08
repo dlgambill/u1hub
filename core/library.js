@@ -725,10 +725,14 @@ async function readTailAsync(fp, size) {
   finally { await fh.close(); }
 }
 function paletteRecord(r, st) {
-  const colors = (Array.isArray(r.palette) ? r.palette : []).filter(s => s && s.used && s.hex).map(s => s.hex);
+  const usedPal = (Array.isArray(r.palette) ? r.palette : []).filter(s => s && s.used && s.hex);
+  const colors = usedPal.map(s => s.hex);
+  // 2.53.1 (issue #8): the material each used color was sliced for, in step
+  // with `colors`, so Match can tell red PLA from red PETG. null = not stated.
+  const types = usedPal.map(s => s.type ? String(s.type).trim().toUpperCase() : null);
   const hexByIdx = {};
   if (Array.isArray(r.palette)) for (const s of r.palette) if (s && s.hex != null && s.i != null) hexByIdx[s.i] = s.hex;
-  return { size: st.size, mtime: st.mtimeMs, colors, hexByIdx,
+  return { size: st.size, mtime: st.mtimeMs, colors, types, hexByIdx,
     usedCount: (r.usedIdx || []).length, anyTC: !!r.anyTC, isFS: !!r.isFS, noColors: !!r.noColors };
 }
 // Async twin of paletteForFile: same cache, same record, the read off the
@@ -782,13 +786,15 @@ function paletteForFile(name, t) {
   } else { text = fs.readFileSync(fp, "utf8"); }
   let r = parseGcodeMap(text, { scanBody: false });
   if (r.noColors && st.size > TAIL) r = parseGcodeMap(fs.readFileSync(fp, "utf8"), { scanBody: true });
-  const colors = (Array.isArray(r.palette) ? r.palette : []).filter(s => s && s.used && s.hex).map(s => s.hex);
+  const usedPal = (Array.isArray(r.palette) ? r.palette : []).filter(s => s && s.used && s.hex);
+  const colors = usedPal.map(s => s.hex);
+  const types = usedPal.map(s => s.type ? String(s.type).trim().toUpperCase() : null);   // 2.53.1: see paletteRecord
   // Per-palette-index hex, kept unfiltered: /api/print needs to ask "are these
   // two logical tools actually the same color?" and the filtered `colors` array
   // above has lost its index alignment.
   const hexByIdx = {};
   if (Array.isArray(r.palette)) for (const s of r.palette) if (s && s.hex != null && s.i != null) hexByIdx[s.i] = s.hex;
-  const rec = { size: st.size, mtime: st.mtimeMs, colors, hexByIdx,
+  const rec = { size: st.size, mtime: st.mtimeMs, colors, types, hexByIdx,
     usedCount: (r.usedIdx || []).length, anyTC: !!r.anyTC,
     isFS: !!r.isFS, noColors: !!r.noColors };
   PAL_CACHE.set(key, rec);
@@ -808,7 +814,7 @@ app.get("/api/library-palettes", async (req, res) => {
     const out = [];
     for (const name of files) {
       const rec = await paletteForFileAsync(name, t);   // v2.26.2: cache hit after the warm; a miss reads off the loop
-      if (rec) out.push({ name, colors: rec.colors, isFS: rec.isFS, noColors: rec.noColors });
+      if (rec) out.push({ name, colors: rec.colors, types: rec.types || [], isFS: rec.isFS, noColors: rec.noColors });
     }
     res.json({ files: out });
   } catch (e) { res.status(500).json({ error: e.message }); }

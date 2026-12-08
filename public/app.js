@@ -1136,19 +1136,32 @@ async function loadLibPalettes(){
   catch(e){ LIBPAL=[]; }
 }
 function loadedHeadList(p){
-  return (p.heads||[]).map((h,i)=>({ i, hex:(h&&h.loaded)?h.hex:null })).filter(h=>h.hex);
+  return (p.heads||[]).map((h,i)=>({ i, hex:(h&&h.loaded)?h.hex:null, material:(h&&h.loaded)?(h.material||null):null })).filter(h=>h.hex);
 }
-// Greedy nearest distinct head, same as defaultMapping — a file "covers" a color
-// if a still-free loaded head is within threshold. Returns coverage + which
-// file-color indices matched (for the dots).
-function matchFile(fileColors, heads){
-  const used=new Set(), matchedIdx=[];
+// Greedy nearest distinct head - a file "covers" a color if a still-free loaded
+// head is within threshold. Returns coverage + which file-color indices matched
+// (for the dots).
+// 2.53.1 (GitHub issue #8): the head must also hold the right MATERIAL. Red PLA
+// loaded does not cover a file sliced for red PETG, so that file no longer
+// shows up as printable. Same rule as the printer card (matMismatch): material
+// is compared only when both the file and the head name one. `wrongMat` counts
+// the colors that are loaded, but only in another material, so the row can say so.
+function matchFile(fileColors, heads, fileTypes){
+  const used=new Set(), matchedIdx=[]; let wrongMat=0;
+  const types=Array.isArray(fileTypes)?fileTypes:[];
   fileColors.forEach((fc,ci)=>{
-    let best=-1, bd=MATCH_THRESHOLD;
-    heads.forEach(h=>{ if(used.has(h.i)) return; const d=colorDist(fc,h.hex); if(d<bd){ bd=d; best=h.i; } });
+    let best=-1, bd=MATCH_THRESHOLD, near=false;
+    heads.forEach(h=>{
+      if(used.has(h.i)) return;
+      const d=colorDist(fc,h.hex);
+      if(d>=MATCH_THRESHOLD) return;
+      if(matMismatch(types[ci], h.material)){ near=true; return; }
+      if(d<bd){ bd=d; best=h.i; }
+    });
     if(best>=0){ used.add(best); matchedIdx.push(ci); }
+    else if(near) wrongMat++;
   });
-  return { matched:matchedIdx.length, total:fileColors.length, pct: fileColors.length? matchedIdx.length/fileColors.length : 0, matchedIdx };
+  return { matched:matchedIdx.length, total:fileColors.length, pct: fileColors.length? matchedIdx.length/fileColors.length : 0, matchedIdx, wrongMat };
 }
 async function renderMatch(){
   if(!LIBPAL) await loadLibPalettes();
@@ -1159,13 +1172,13 @@ async function renderMatch(){
     const heads=loadedHeadList(p);
     const matches=(LIBPAL||[])
       .filter(f=>Array.isArray(f.colors) && f.colors.length>0)
-      .map(f=>({ f, m:matchFile(f.colors, heads) }))
+      .map(f=>({ f, m:matchFile(f.colors, heads, f.types) }))
       .filter(x=>x.m.pct>=0.5)
       .sort((a,b)=> b.m.pct-a.m.pct || a.f.name.localeCompare(b.f.name));
     const swrow=(p.heads||[]).map((h,i)=>{
       if(!h||!h.loaded) return `<span class="msw empty">T${i+1}</span>`;
       const bg=(h.colors&&h.colors.length>1)?`linear-gradient(135deg,${h.colors.join(",")})`:(h.hex||"#3a3f49");
-      return `<span class="msw" style="background:${bg}" title="T${i+1} ${h.hex||''}"></span>`;
+      return `<span class="msw" style="background:${bg}" title="T${i+1} ${esc(h.material||'')} ${h.hex||''}"></span>`;
     }).join("");
     const open=MATCHOPEN.has(p.id);
     // Truncate to the top MATCH_PREVIEW by coverage — unless the user opened
@@ -1178,15 +1191,15 @@ async function renderMatch(){
     const shown = showAll ? matches : matches.slice(0, MATCH_PREVIEW);
     const hidden = matches.length - shown.length;
     const rows = matches.length ? shown.map(x=>{
-      const dots=x.f.colors.map((c,ci)=>`<span class="mdot${x.m.matchedIdx.includes(ci)?' on':''}" style="background:${c}"></span>`).join("");
+      const dots=x.f.colors.map((c,ci)=>`<span class="mdot${x.m.matchedIdx.includes(ci)?' on':''}" style="background:${c}" title="${esc((x.f.types||[])[ci]||'')} ${c}"></span>`).join("");
       const pctTxt = x.m.matched===x.m.total ? "exact" : Math.round(x.m.pct*100)+"%";
       const key=p.id+"|"+x.f.name, exp=(EXPANDED===key);
       const row=`<div class="mrow${exp?' exp':''}"><span class="mdots">${dots}</span>`+
              `<span class="mname" data-expand="${encodeURIComponent(x.f.name)}" data-pid="${p.id}">${esc(x.f.name)}</span>`+
-             `<span class="mpct${x.m.matched===x.m.total?' full':''}" title="${x.m.matched} of ${x.m.total} colors covered">${pctTxt}</span>`+
+             `<span class="mpct${x.m.matched===x.m.total?' full':''}" title="${x.m.matched} of ${x.m.total} colors covered${x.m.wrongMat?` - ${x.m.wrongMat} more loaded only in a different material`:''}">${pctTxt}</span>`+
              `<button class="btn primary mprint" data-file="${encodeURIComponent(x.f.name)}" data-pid="${p.id}">Print</button></div>`;
       return row + (exp ? jobCardHtml(x.f.name, MAPCACHE[x.f.name]) : "");
-    }).join("") : `<div class="mempty">No library files match these loaded colors yet.</div>`;
+    }).join("") : `<div class="mempty">No library files match this loaded filament yet.</div>`;
     // "Show all" / "Show top 5" footer. Only when there is something to reveal
     // — a printer with four matches never grows a control that does nothing.
     const moreBtn = (hidden > 0 || (showAll && matches.length > MATCH_PREVIEW))

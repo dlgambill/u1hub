@@ -6852,6 +6852,10 @@ async function stopHub() {
   console.log("\n== TRAY PRIME: a head that sat idle primes into the waste tray (2.53.0) ==");
   await require("./trayprime-checks")(ok, { HUB, REPO, jget, jpost, sleep, mockU1, portU1, gcodeDir });
 
+  // 2.53.1: Match looks at the material too (issue #8); see test/match-checks.js.
+  console.log("\n== MATCH: the material counts, not just the color (2.53.1, issue #8) ==");
+  await require("./match-checks")(ok, { HUB, REPO, jget, jpost, sleep, mockU1, portU1, gcodeDir });
+
   await stopHub();
   await mockU1.close(); await mockSv.close();
   fs.rmSync(tmp, { recursive: true, force: true });

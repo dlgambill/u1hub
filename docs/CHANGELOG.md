@@ -77,6 +77,11 @@ printers, and nothing leaves your network unless you turn remote access on.
 
 ---
 
+### 2.53.1 - Match checks the material
+
+- **Match checks the material, not just the color.** The Match tab used to list any file whose colors were loaded, even when the filament type was wrong - red PLA on the printer counted for a file sliced in red PETG. Now a loaded head only counts for a color when it is also the right material, so those files drop off the list (or show a lower percentage). This is the same rule the printer card already used when it picks heads. Thanks to Florent for the report (GitHub issue #8).
+- **Nothing changes when the material isn't known.** If a head has no material set, or the file doesn't name one, color alone decides, as before. Hover a color dot or a head swatch on the Match tab to see its material; the percentage's tooltip says when a color is loaded only in a different material. (Best practice: match on material first and color second - a wrong color is cosmetic, a wrong material can fail the print.)
+
 ### 2.53.0 - prime into the waste tray
 
 - **Prime into the waste tray.** A new House rule, with the prime tower rules: when it is on, a head that has sat parked is primed into the waste tray before it prints. It uses the printer's own routine - move over the tray, push out filament, cut it off, wipe the nozzle - so the first lines of the next color start with a full nozzle instead of landing thin or blobby on the part. It works with or without the prime tower.
