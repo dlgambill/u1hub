@@ -6540,11 +6540,16 @@ async function stopHub() {
     ok(ap.ps.idle_temperature.length === 6 && ap.ps.idle_temperature.every(v => v === "220") && ap.ps.different_settings_to_system.slice(1, 7).every(s => s.split(";").includes("idle_temperature")) &&
        ap.ps.different_settings_to_system[0] === "" && h.notes.some(n => n.key === "idle_temperature" && /parked heads hold 220/.test(n.reason)),
       "2.47.12: idle 220 is written for every filament (mixed materials too) and listed for each in different_settings_to_system", ap.ps);
-    const z = T.tuneBuffer(fs.readFileSync(path.join(REPO, "test", "fixtures", "cube-u1.3mf")), [{ key: "wall_loops", value: "3" }], { ...nf, rules: T.houseConf({ house: { primeTower: "0", idleTemp: 220 } }) });
-    const zps = JSON.parse(zipEntryContent(zipRead(z.buffer).find(x => x.name === "Metadata/project_settings.config")).toString());
-    ok(zps.enable_prime_tower === "0" && zps.idle_temperature.join() === "220,220,220,220" && /enable_prime_tower/.test(zps.different_settings_to_system[0]) &&
-       zps.different_settings_to_system.slice(1, 5).every(s => s.split(";").includes("idle_temperature") && s.split(";").includes("hot_plate_temp")) && zps.different_settings_to_system.length === 6 && zps.wall_loops === "3",
-      "2.47.12: tuneBuffer writes tower off and idle 220 on all four slots, keeps each slot's other edits, and Snapmaker Orca sees both as changes", { tower: zps.enable_prime_tower, idle: zps.idle_temperature, diff: zps.different_settings_to_system });
+    // This one needs the real cube-u1.3mf, which is kept out of git. CI runs with
+    // U1HUB_SKIP_SLICE=1 and has no fixtures, and reading the file there crashed
+    // the whole harness before it could finish. Skipped there, and it says so.
+    if (process.env.U1HUB_SKIP_SLICE) console.log("  (skipped: the tuneBuffer check needs test/fixtures/cube-u1.3mf, which is not in git)"); else {
+      const z = T.tuneBuffer(fs.readFileSync(path.join(REPO, "test", "fixtures", "cube-u1.3mf")), [{ key: "wall_loops", value: "3" }], { ...nf, rules: T.houseConf({ house: { primeTower: "0", idleTemp: 220 } }) });
+      const zps = JSON.parse(zipEntryContent(zipRead(z.buffer).find(x => x.name === "Metadata/project_settings.config")).toString());
+      ok(zps.enable_prime_tower === "0" && zps.idle_temperature.join() === "220,220,220,220" && /enable_prime_tower/.test(zps.different_settings_to_system[0]) &&
+         zps.different_settings_to_system.slice(1, 5).every(s => s.split(";").includes("idle_temperature") && s.split(";").includes("hot_plate_temp")) && zps.different_settings_to_system.length === 6 && zps.wall_loops === "3",
+        "2.47.12: tuneBuffer writes tower off and idle 220 on all four slots, keeps each slot's other edits, and Snapmaker Orca sees both as changes", { tower: zps.enable_prime_tower, idle: zps.idle_temperature, diff: zps.different_settings_to_system });
+    }
     // the protections still hold with the new rules on
     h = T.houseRules({ enable_support: "1" }, [{ key: "enable_support", value: "0" }], { flexi: { flexi: true, why: "t" }, supportPaint: 30, structural: { is: false }, rules: T.houseConf({ house: { primeTower: "0", idleTemp: 220 } }) });
     ok(!h.settings.some(x => x.key === "enable_support") && h.settings.some(x => x.key === "idle_temperature"), "2.47.12: a flexi keeps its supports with the new rules on", h);
