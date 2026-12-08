@@ -13,10 +13,10 @@ You run the Hub on a computer that stays on. Your phone, or any browser, opens
 it like a web page. From there you can see every machine at once, send prints,
 watch cameras, plan your printing week, know what filament to buy before you
 run out, ask what settings a model wants before you slice it, and whether a
-plate is worth printing at all. New in 2.47: drag a print to where you want
-it on the Dispatch timeline, and set your shop's own House rules for the
-files the AI tunes. The [changelog](docs/CHANGELOG.md) has the details,
-release by release.
+plate is worth printing at all. New in 2.53: switch the chamber light, home
+and move a printer, run its calibrations, and pick the build plate for a
+print, all from the printer's card. The [changelog](docs/CHANGELOG.md) has
+the details, release by release.
 
 Nothing gets installed on the printers. The Hub talks to the software they
 already run, and nothing leaves your network unless you turn remote access on,
@@ -47,6 +47,25 @@ printer, with thumbnails. A file that only lives on one printer (sliced
 straight to it) can be copied into the Hub library with one tap, so you can
 queue it, plan it, or send it to any other machine.
 
+**Pick the build plate when you print.** The U1 has no plate setting of its
+own; the plate lives in the sliced file. So the Selected job card has a Plate
+menu. It lists the plates your file's own slicer settings cover (Cool Plate,
+SuperTack, Smooth PEI, Textured PEI and so on) with the bed temperature each
+one uses, plus a Custom temperature. Pick one and the print goes out with
+that bed temperature, no re-slicing, and the printer's touchscreen shows the
+same number. The change is made in the copy that goes to the printer. The
+file in your library is never touched, and the card tells you what the print
+will go out with before you press Print.
+
+It changes the bed temperature and nothing else. Some slicer profiles also
+set the nozzle a touch lower for certain plates, and that is decided when the
+file is sliced. When the plate you pick would have been set up differently,
+the card says so right there, so you know to re-slice if you want both. Two
+checkboxes on the same row, Bed level first and Flow calibration first, ask
+the printer for those before that one print.
+
+![The Selected job card: a different plate picked for this print, and what the bed will be set to](docs/plate-pick.png)
+
 **Let the Hub pick the printer.** Select a file and press Print on best
 printer. The Hub looks at every idle printer and picks one that already has
 every color the file needs loaded, close in shade and the right material.
@@ -54,6 +73,31 @@ It tells you which one and gives you five seconds to cancel before it sends.
 If nothing fits, it says which printer came closest and what it's missing,
 and when that's only a color or two you can send it there anyway - it shows
 you which loaded roll would stand in for each missing color first.
+
+**Run the machine from its card.** Every U1 card has a Light row that shows
+whether the chamber light is on and switches it, even in the middle of a
+print, so you can light up the camera from the couch and turn it off again.
+The card shows what the printer reports, not what the Hub asked for, so it
+can't say On over a dark chamber.
+
+An idle printer's card also has a MOVE button. It opens a panel with the
+toolhead's position, Home buttons, a step size and a button for each
+direction. The Hub asks the printer what it is doing before every move and
+refuses if it is printing or paused. Moves stay inside the printer's own
+limits, an axis has to be homed before it can be moved, and homing Z asks you
+to confirm the bed is clear first.
+
+Under that is a Tune row for the printer's own calibrations: bed mesh, input
+shaper, and PID tuning for any one nozzle. The Hub starts the routine, tells
+you when it finished or why it failed, and for a bed mesh how flat the bed
+measured. If you use Dispatch, the printer has to be marked out of service
+first, so the scheduler can't send it a print halfway through. Once started,
+a routine runs to the end on the printer. Toolhead offsets stay on the
+printer's touchscreen, because the printer heats and cleans each nozzle
+before it measures and a shortcut that skips that would save the wrong
+answer.
+
+<img src="docs/card-controls.png" width="420" alt="An idle printer's card with the Light row, the MOVE panel open, and the Tune row under it">
 
 **Know whether it is worth printing.** Under every file you select, one line
 says what its filament costs, the least it has to sell for (per piece when the
@@ -112,8 +156,11 @@ duplicates and all. Pair it with the Hub once, and anyone browsing it can
 select a model and press Mark for print. The request shows up on the Hub's
 Models tab under Requested. As soon as that model's gcode is saved from Orca
 (or you link one by hand with Link gcode behind the ⋯), the Hub queues one
-print of it in Dispatch on its own. To pair them, open Models, then ⚙ Folder:
-the Hub shows its address and a token to copy into 3MF Explorer's settings.
+print of it in Dispatch on its own. If the model has more than one gcode
+linked - an x4 plate and an x12 plate, or a body, a head and a jetpack - the
+card reads pick a plate instead, and you tick the ones to queue. To pair
+them, open Models, then ⚙ Folder: the Hub shows its address and a token to
+copy into 3MF Explorer's settings.
 Both apps need to be looking at the same model library, but they don't have
 to reach it the same way - one can use a mapped drive letter and the other the
 network path, or 3MF Explorer can run on a different computer.
@@ -166,22 +213,51 @@ one in. A change applies to the next file tuned, and copies already tuned stay
 as they are. The card won't save two rules that fight each other, like a
 layer height under your own minimum.
 
-Two protections are always on, whatever you set: supports the designer
-painted stay on, and flexi models keep the designer's support settings
-exactly as they are, because supports grow into the joint gaps and fuse them.
-A model counts as flexi when its name says Flexi or Articulated, or when its
-designer is on your flexi designer list, which starts empty for you to fill
-in. Anything a rule held back is listed on the model's card, so you can see
-what the AI wanted and why it did not get it.
+Two protections are on from the start: supports the designer painted stay
+on, and flexi models keep the designer's support settings exactly as they
+are, because supports grow into the joint gaps and fuse them. A model counts
+as flexi when its name says Flexi or Articulated, or when its designer is on
+your flexi designer list, which starts empty for you to fill in. Anything a
+rule held back is listed on the model's card, so you can see what the AI
+wanted and why it did not get it.
 
-**A smaller prime tower.** The U1 has a nozzle for every color, so a color
-change only has to clear a little ooze, not flush a shared nozzle. Three
-House rules (prime volume, rib length and tower brim) shrink the tower on
-every file the AI tunes, which saves filament and plate space. They start
-blank, so try a smaller tower on one multicolor plate before you trust it
+**Supports that come off clean.** The Supports group has a rule called
+Follow the AI that decides supports for every tuned file: flexi models print
+with none at all, and every other model gets supports only when the AI says
+it needs them. Around it are the rules that make supports easier to live
+with. Supports from the bed only keeps them from growing out of the part.
+The interface fan cools the layers that touch the part so they don't fuse to
+it. Tree branch spacing and the top gap leave fewer, smaller marks. Turn on
+one at a time and reprint the part that scarred, so you know which change
+fixed it.
+
+**Easier on the printer.** Very smooth models can turn into thousands of
+tiny moves, and the printer's own computer has to plan every one. Two rules
+in the Quality group help: Resolution sets how finely the slicer cuts curves
+(a little coarser is not visible on a print and is far less work for the
+printer), and Arc fitting can be switched off.
+
+**A smaller prime tower, or none.** The U1 has a nozzle for every color, so
+a color change only has to clear a little ooze, not flush a shared nozzle.
+Three House rules (prime volume, rib length and tower brim) shrink the tower
+on every file the AI tunes, which saves filament and plate space. Another
+turns the tower off altogether, and Idle temperature sets what a parked head
+holds while another one prints, so it doesn't cool down and heat back up at
+every swap. With the tower off, the first lines after a swap land on the
+part, so it suits prints where a stray speck won't show. They all start
+blank, so try each one on a single multicolor plate before you trust it
 everywhere.
 
-![Settings, House rules: the shop's rules for tuned files, with the ones that are on in color](docs/house-rules.png)
+**Prime into the waste tray.** New, and still being proven on the author's
+own farm, so it ships off. When it is on, a head that has sat parked gets
+primed into the printer's waste tray before it prints again, using the
+printer's own routine. It happens on a head's first use in a print and after
+it has been idle longer than the time you set, not at every quick change.
+Unlike the other House rules it applies to every print the Hub sends, tuned
+or not, and it is added to the copy that goes to the printer, never to your
+file.
+
+<img src="docs/house-rules.png" width="700" alt="Settings, House rules: the shop's rules for tuned files, with the ones that are on in color">
 
 <img src="docs/house-rules-phone.png" width="300" alt="The House rules card on a phone">
 
@@ -267,11 +343,13 @@ rolls is ever changed.
 
 ![Spools: every roll you own, where it is, and what is left on it](docs/spools-inventory.png)
 
-**Ask "what can I print right now?"** The Match tab reads the colors loaded
-on each printer and lists the library files those colors can already produce,
-best match first, one tap from printing.
+**Ask "what can I print right now?"** The Match tab reads the filament
+loaded on each printer and lists the library files it can already produce,
+best match first, one tap from printing. It checks the material as well as
+the color, so red PLA on the printer doesn't count for a file sliced in red
+PETG.
 
-![Match: jobs your loaded colors can print right now](docs/spool-match.png)
+![Match: the files each printer's loaded filament can print right now, with one printer's list open](docs/spool-match.png)
 
 **Keep a logbook for every printer.** The Logbook tab records what went
 wrong on each machine, what fixed it, and how many print hours it had at the

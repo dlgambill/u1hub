@@ -47,7 +47,9 @@ const SHOTS = [
   // Match renders from the fleet snapshot, and the deep link lands before the
   // fleet has answered — so this one enters through the dashboard, waits for
   // the cards, and then switches tabs the way a person does.
-  { name: "match",     file: "spool-match.png",      w: 1440, h: 1000, url: "/#dash",      ready: ".pcard .pill", thenView: "match", thenReady: ".matchcard" },
+  { name: "match",     file: "spool-match.png",      w: 1440, h: 1000, url: "/#dash",      ready: ".pcard .pill", thenView: "match", thenReady: ".matchcard",
+    // 2.53.1: open the first printer so the picture shows the files, not only the counts.
+    thenEval2: "document.querySelector('[data-mtoggle]').click();", thenReady2: ".mrow" },
   { name: "settings",  file: "features-panel.png",   w: 1440, h: 1300, url: "/#settings",  ready: "#setFeatures [data-feat]" },
   { name: "klipper",   file: "klipper-proxy.png",    w: 1440, h: 1000, url: "/p/0/",       readyText: /Home|Console|Extruder/i, extraMs: 3000 },
   { name: "phone",     file: "remote-phone.png",     w: 390,  h: 844,  url: "/#dash",      ready: ".pcard .pill" },
@@ -82,6 +84,25 @@ const SHOTS = [
     thenEval: "document.getElementById('setTimelapse').scrollIntoView({ block: 'center' });", clip: "#setTimelapse", extraMs: 2500 },
   // v2.37 Logbook: entries, what's due, the maintenance schedule.
   { name: "logbook",   file: "logbook.png",          w: 1440, h: 1100, url: "/#dash",      ready: ".pcard .pill", thenView: "logbook", thenReady: "#lgb-count", extraMs: 2500 },
+  // 2.49-2.52: Light, MOVE and Tune on a printer card. Opens the MOVE panel on
+  // the first printer that offers one (idle, online). Opening it only READS
+  // the printer (GET /api/motion, GET /api/calibrate); nothing here presses
+  // Home, a jog button or Run.
+  { name: "controls",  file: "card-controls.png",    w: 1440, h: 1400, url: "/#dash",      ready: ".pcard .pill",
+    thenEval: "const b=document.querySelector('[data-movebtn]'); if(b) b.click();",
+    thenReady: ".movepanel .calrow", clip: ".pcard:has(.movepanel)", extraMs: 2000 },
+  // 2.51: the Plate menu and the two per-print boxes on the Selected job card.
+  // Picks the first other plate the file's own settings cover, so the note
+  // that says what the print will go out with is in the picture. Nothing is sent.
+  { name: "plate",     file: "plate-pick.png",       w: 1440, h: 1000, url: "/#dash",      ready: ".pcard .pill",
+    thenEval: "document.querySelector('.job').click();", thenReady: "#boplate",
+    thenEval2: "const s=document.getElementById('boplate'); const o=[...s.options].find(o=>o.value&&o.value!=='custom'); if(o){ s.value=o.value; s.dispatchEvent(new Event('change')); }",
+    thenReady2: "#bedopts .bonote.chg", clip: "#jobcard", extraMs: 1500 },
+  // 2.47.10+: the House rules card in Settings, on a computer and on a phone.
+  { name: "house",     file: "house-rules.png",      w: 1440, h: 1000, url: "/#settings",  ready: "#setHouse .hr-row",
+    thenEval: "document.getElementById('setHouse').scrollIntoView({ block: 'start' });", clip: "#setHouse", extraMs: 2000 },
+  { name: "housephone", file: "house-rules-phone.png", w: 390, h: 1000, dpr: 2, url: "/#settings",  ready: "#setHouse .hr-row",
+    thenEval: "document.getElementById('setHouse').scrollIntoView({ block: 'start' }); window.scrollBy(0, -130);", extraMs: 2000 },
   // 3MF Explorer (its own app, on 7333): the library table with one model selected.
   { name: "explorer",  file: "3mf-explorer.png",     w: 1600, h: 1000, base: "http://127.0.0.1:7333", url: "/", ready: "#tbody tr",
     thenEval: "const q=document.getElementById('q'); q.value='crystal dragon'; q.dispatchEvent(new Event('input', { bubbles: true }));",
@@ -100,7 +121,7 @@ const SHOTS = [
       try { fs.unlinkSync(dest); } catch {}
       const page = await browser.newPage();
       try {
-        await page.setViewport({ width: s.w, height: s.h });
+        await page.setViewport({ width: s.w, height: s.h, deviceScaleFactor: s.dpr || 1 });
         await page.goto((s.base || BASE) + s.url, { waitUntil: "domcontentloaded", timeout: 30000 });
         if (s.ready)
           await page.waitForSelector(s.ready, { timeout: 30000 });
