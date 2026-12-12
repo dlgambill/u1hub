@@ -3581,6 +3581,34 @@ async function stopHub() {
       const t2 = { every_hours: 100, every_days: 7, done: { "0": { at: D0 - 8 * DAYM, hours: 1000 } } };
       ok(lmod.dueOf(t2, 0, 1010, D0).status === "due" && lmod.dueOf(t2, 0, null, D0).status === "due", "dueOf: hours or days, whichever runs out first");
 
+      // 2.54.0: printers added after the Hub started. The first hours read
+      // ran over an empty farm and the 10-minute throttle then kept the new
+      // printers at "?" - and hand entries were saved with no hours (field,
+      // 2026-12-11). Run the module on its own, with a stub app.
+      {
+        const routes = {}, lctx = {
+          baseDir: fs.mkdtempSync(path.join(os.tmpdir(), "u1hub-lgb-")), printers: [], events: null,
+          app: { get: (p, f) => routes["GET " + p] = f, post: (p, f) => routes["POST " + p] = f },
+          hublog: () => {}, use: () => null, provide: () => {}
+        };
+        const call = (k, body, query) => new Promise(done => {
+          const res = { statusCode: 200, status(c) { this.statusCode = c; return this; }, json(j) { done({ status: this.statusCode, body: j }); } };
+          Promise.resolve(routes[k]({ body: body || {}, query: query || {} }, res));
+        });
+        lmod.register(lctx);
+        const mLate = createMock("u1"); mLate.state.totalPrintTime = 321 * 3600;
+        const pLate = await mLate.listen(0);
+        await call("GET /api/logbook", null, { refresh: "1" });               // read over an empty farm
+        lctx.printers.push({ name: "Late", url: "http://127.0.0.1:" + pLate });
+        let le = await call("POST /api/logbook/entries", { printer: 0, kind: "note", what: "First entry" });
+        ok(le.status === 200 && le.body.entry.hours === 321, "a printer added after the Hub started: an untouched entry is stamped with its hours, read on save", le.body);
+        lctx.printers.push({ name: "Later", url: "http://127.0.0.1:" + pLate });
+        await call("GET /api/logbook"); await sleep(400);
+        le = await call("GET /api/logbook");
+        ok(le.body.printers.every(p => p.hours === 321), "…and a changed farm is read at once, not after the 10-minute wait", le.body.printers);
+        mLate.close && mLate.close();
+      }
+
       let lg = (await jget("/api/logbook")).body;
       const fw = (lg.entries || []).filter(e => e.source === "firmware" && e.printer === U1ID);
       ok(fw.some(e => e.kind === "issue" && /filament tangled/.test(e.what)) && fw.some(e => /not heating/.test(e.what)),
@@ -3642,6 +3670,35 @@ async function stopHub() {
       ok(r.status === 200 && r.body.status.status === "ok" && r.body.entry.kind === "maintenance" && r.body.entry.fix === "Brushed and wiped" && r.body.entry.hours === 155,
         "Done resets that printer's clock and writes a maintenance entry with the print hours", r.body);
       ok(!(byPort((await jget("/api/fleet")).body || []).upkeep), "…and the card's due line goes away");
+
+      // 2.54.0: an entry's date and print hours can be set by hand, when it
+      // is added and when it is edited. Left alone, they are now and the
+      // printer's latest reading, as before.
+      const AGO = Date.now() - 2 * DAYM;
+      r = await jpost("/api/logbook/entries", { printer: U1ID, kind: "issue", what: "Layer shift, logged late", at: AGO, hours: 123.4 });
+      ok(r.status === 200 && r.body.entry.at === AGO && r.body.entry.hours === 123.4, "a new entry takes the date and print hours it is given", r.body.entry);
+      const LATE = r.body.entry.id;
+      r = await jpost("/api/logbook/entries", { printer: U1ID, kind: "note", what: "Brand new printer", hours: 0 });
+      ok(r.status === 200 && r.body.entry.hours === 0, "…0 print hours is a reading, not 'use the default'", r.body.entry);
+      const ZERO = r.body.entry.id;
+      r = await jpost("/api/logbook/entries", { printer: U1ID, kind: "note", what: "Left the defaults", hours: "" });
+      ok(r.status === 200 && Math.abs(r.body.entry.at - Date.now()) < 5000 && r.body.entry.hours === 155, "…left alone, they are now and the printer's latest hours", r.body.entry);
+      const DEF = r.body.entry.id;
+      const bad = await Promise.all([{ at: Date.now() + DAYM }, { hours: -5 }, { hours: "abc" }, { at: "soon" }]
+        .map(x => jpost("/api/logbook/entries", { printer: U1ID, what: "nope", ...x })));
+      ok(bad.every(x => x.status === 400), "…a future date, negative hours, or hours that are not a number are refused", bad.map(x => x.status + " " + (x.body || {}).error));
+      lg = (await jget("/api/logbook")).body;
+      const clog0 = lg.entries.find(e => e.id === CLOG);
+      r = await jpost("/api/logbook/entries/update", { id: CLOG, at: AGO, hours: 900, fix: clog0.fix });
+      ok(r.status === 200 && r.body.entry.at === AGO && r.body.entry.hours === 900 && r.body.entry.fixed_at === clog0.fixed_at && r.body.entry.fix === clog0.fix,
+        "editing an entry changes its date and print hours, and leaves when it was fixed alone", r.body.entry);
+      r = await jpost("/api/logbook/entries/update", { id: CLOG, hours: "" });
+      ok(r.status === 200 && r.body.entry.hours === null, "…clearing the hours makes them unknown", r.body.entry);
+      r = await jpost("/api/logbook/entries/update", { id: CLOG, at: Date.now() + DAYM, what: "should not stick" });
+      lg = (await jget("/api/logbook")).body;
+      const clog1 = lg.entries.find(e => e.id === CLOG);
+      ok(r.status === 400 && clog1.at === AGO && clog1.what === clog0.what, "…a future date on an edit is refused, and nothing in the edit is saved", r.body);
+      for (const id of [LATE, ZERO, DEF]) await jpost("/api/logbook/entries/remove", { id });
       r = await jpost("/api/logbook/tasks", { title: "Replace desiccant", printer: U1ID, every_days: 30, due_now: true });
       ok(r.status === 200 && (r.body.view.status || []).find(s => s.task_id === r.body.task.id).status === "due", "'never done yet' makes a task due at once");
       await jpost("/api/logbook/tasks/remove", { id: r.body.task.id });
@@ -3653,6 +3710,8 @@ async function stopHub() {
       const nui = fs.readFileSync(path.join(REPO, "public", "modules", "notify-ui.js"), "utf8");
       ok(/\/modules\/logbook-ui\.js/.test(html) && /HubModules\.register\("logbook", \{ tab: "Logbook"/.test(lui) && /data-upkeep="\$\{p\.id\}"/.test(appjs2) && /\["maintenance", "Maintenance due/.test(nui),
         "the Logbook tab is injected, the printer card draws the due line, and the notify settings have a Maintenance due switch");
+      ok(/id="lgb-xa" type="datetime-local"/.test(lui) && /id="lgb-xh" type="number"/.test(lui) && /data-open="' \+ esc\(editKey\)/.test(lui) && /data-saveedit=/.test(lui),
+        "the add and edit forms have a date and print-hours box, and every entry has an Edit button");
       // 2.40.1: the page layout owns .main (gold.css pads it 32-34px), and a
       // module that reuses the bare class for its own rows inherits it - the
       // Logbook's entries came out as tall, mostly empty cards. Module UIs

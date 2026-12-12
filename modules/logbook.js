@@ -54,6 +54,25 @@ const KINDS = ["issue", "maintenance", "note"];
 
 const clean = (s, n) => String(s == null ? "" : s).replace(/[\u0000-\u001f]+/g, " ").trim().slice(0, n || 500);
 const posNum = v => { const n = Number(v); return Number.isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : null; };
+// A date and print hours set by hand on an entry (2.54.0). Each returns
+// { skip } (not given: keep the default or the current value), { value } or
+// { error }. A little clock skew between browser and Hub is not "the future".
+const FUTURE_SLACK_MS = 5 * 60 * 1000;
+function parseAt(v) {
+  if (v === undefined || v === null || v === "") return { skip: true };
+  const n = Number(v);
+  if (!Number.isFinite(n) || n <= 0) return { error: "That date is not valid" };
+  if (n > Date.now() + FUTURE_SLACK_MS) return { error: "That date is in the future" };
+  return { value: Math.round(n) };
+}
+// Empty means unknown (null), so an edit can clear it; 0 is a real reading.
+function parseHours(v) {
+  if (v === undefined) return { skip: true };
+  if (v === null || (typeof v === "string" && !v.trim())) return { value: null };
+  const n = typeof v === "number" ? v : (typeof v === "string" ? Number(v.trim()) : NaN);
+  if (!Number.isFinite(n) || n < 0) return { error: "Print hours must be a number, 0 or more" };
+  return { value: Math.round(n * 100) / 100 };
+}
 
 // Where one task stands on one printer. Pure; exported for the harness.
 //   task: { every_hours, every_days, done: { [idx]: { at, hours } } }
@@ -104,10 +123,16 @@ function register(ctx) {
   const hoursOf = i => { const h = L.hours[String(i)]; return h && Number.isFinite(h.hours) ? h.hours : null; };
 
   // ---- print hours, from each printer's Moonraker totals -----------------------
-  let HOURS_AT = 0, HOURS_BUSY = null;
+  // The 10-minute throttle holds only while the farm is the one last read.
+  // Before 2.54.0 a Hub that started with no printers (or had one added in
+  // Settings) read nothing, called that "read", and showed "?" hours - and
+  // stamped new entries with none - for up to 10 minutes.
+  let HOURS_AT = 0, HOURS_BUSY = null, HOURS_FARM = "";
+  const farmKey = () => printers().map(p => printerUrl(p) || "").join("|");
   async function refreshHours(force) {
-    if (!force && HOURS_AT && Date.now() - HOURS_AT < HOURS_TTL_MS) return;
+    if (!force && HOURS_AT && HOURS_FARM === farmKey() && Date.now() - HOURS_AT < HOURS_TTL_MS) return;
     if (HOURS_BUSY) return HOURS_BUSY;
+    const farm = farmKey();
     HOURS_BUSY = Promise.all(printers().map(async (p, i) => {
       const base = printerUrl(p);
       if (!base) return;
@@ -120,7 +145,7 @@ function register(ctx) {
         if (Number.isFinite(tot.total_print_time)) L.hours[String(i)] = { hours: Math.round(tot.total_print_time / 36) / 100, at: Date.now() };
       } catch {} finally { clearTimeout(t); }
     })).then(() => {
-      HOURS_AT = Date.now();
+      HOURS_AT = Date.now(); HOURS_FARM = farm;
       // Baselines taken before a printer's hours were ever read count from the
       // first reading; a printer added to the farm after an "all printers"
       // task was made starts that task's clock now, not as overdue.
@@ -145,7 +170,7 @@ function register(ctx) {
       id: newId("log"), printer: i, name: nameOf(i), kind: KINDS.includes(e.kind) ? e.kind : "note",
       at: Number.isFinite(+e.at) && +e.at > 0 ? +e.at : Date.now(),
       what: clean(e.what, 500), fix: clean(e.fix, 1000), source: e.source || "you",
-      hours: hoursOf(i)
+      hours: e.hours !== undefined ? e.hours : hoursOf(i)   // set by hand, already checked by the route
     };
     if (e.fix) entry.fixed_at = Date.now();
     if (e.task_id) entry.task_id = e.task_id;
@@ -261,18 +286,34 @@ function register(ctx) {
     else refreshHours(false).catch(() => {});
     res.json(view());
   });
-  ctx.app.post("/api/logbook/entries", (req, res) => {
+  ctx.app.post("/api/logbook/entries", async (req, res) => {
     const b = req.body || {};
     const i = parseInt(b.printer, 10);
     if (!Number.isInteger(i) || i < 0 || i >= printers().length) return res.status(400).json({ error: "Pick a printer" });
     if (!clean(b.what)) return res.status(400).json({ error: "Say what happened" });
-    res.json({ ok: true, entry: addEntry({ printer: i, kind: b.kind, what: b.what, fix: b.fix, at: b.at }) });
+    // Date and hours default to now and the printer's latest reading; a blank
+    // hours box on a new entry means "the default", not "unknown".
+    const at = parseAt(b.at), hours = parseHours(b.hours);
+    if (at.error || hours.error) return res.status(400).json({ error: at.error || hours.error });
+    const e = { printer: i, kind: b.kind, what: b.what, fix: b.fix };
+    if (!at.skip) e.at = at.value;
+    if (!hours.skip && hours.value !== null) e.hours = hours.value;
+    // "The printer's hours now" with no reading on file: ask it before
+    // stamping, as Mark done does, rather than saving the entry with none.
+    else if (hoursOf(i) == null) await refreshHours(true).catch(() => {});
+    res.json({ ok: true, entry: addEntry(e) });
   });
   ctx.app.post("/api/logbook/entries/update", (req, res) => {
     const b = req.body || {};
     const e = L.entries.find(x => x.id === b.id);
     if (!e) return res.status(404).json({ error: "No such entry" });
-    if ("fix" in b) { e.fix = clean(b.fix, 1000); e.fixed_at = e.fix ? Date.now() : undefined; }
+    const at = parseAt(b.at), hours = parseHours(b.hours);
+    if (at.error || hours.error) return res.status(400).json({ error: at.error || hours.error });
+    if (!at.skip) e.at = at.value;
+    if (!hours.skip) e.hours = hours.value;
+    // The fix's own stamp moves only when the fix itself changes, so fixing
+    // a typo in the date does not restamp when it was fixed.
+    if ("fix" in b) { const f = clean(b.fix, 1000); if (f !== (e.fix || "")) { e.fix = f; e.fixed_at = f ? Date.now() : undefined; } }
     if ("what" in b && clean(b.what)) e.what = clean(b.what, 500);
     if ("kind" in b && KINDS.includes(b.kind)) e.kind = b.kind;
     save();

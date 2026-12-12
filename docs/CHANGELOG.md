@@ -77,6 +77,14 @@ printers, and nothing leaves your network unless you turn remote access on.
 
 ---
 
+### 2.54.0 - Set the date and print hours on a logbook entry
+
+- **Log something after the fact.** The Logbook's **+ Add entry** form now has a **When** box and an **at … print hours** box. They start at now and at the printer's latest hours, and the hours follow the printer you pick until you type your own. Leave them alone and the entry is stamped exactly as before. Change them to record the clog from last Tuesday at the hours it really happened.
+- **Edit any entry.** Every entry in the log has an **Edit** button for what happened, the fix, the kind, the date and the print hours. This works on entries the Hub wrote for you (firmware pauses, out-of-service) too. Clear the hours box to mark them unknown. Changing an entry's date leaves its fix and when it was fixed alone.
+- **Checked on the way in.** A date in the future, negative hours or hours that are not a number are refused with a message, and nothing in that edit is saved. 0 hours is accepted, for a brand-new printer.
+- **Not changed:** editing a scheduled maintenance entry's date or hours does not move that task's "last done" clock. Mark the task **Done** to reset it.
+- **Fix: print hours showed "?" for printers added after the Hub started.** The Hub reads each printer's hours at most every 10 minutes. If it started with no printers, or you added one in Settings, its first read found nothing and still counted as done. For up to 10 minutes the new printers showed "?", and an entry logged by hand was saved with no hours. Now a change to the printer list is read right away. An entry saved with no reading on file asks the printer first, as **Done** on a task already did. The add form fills in the hours as soon as they arrive, without clearing what you are typing.
+
 ### 2.53.1 - Match checks the material
 
 - **Match checks the material, not just the color.** The Match tab used to list any file whose colors were loaded, even when the filament type was wrong - red PLA on the printer counted for a file sliced in red PETG. Now a loaded head only counts for a color when it is also the right material, so those files drop off the list (or show a lower percentage). This is the same rule the printer card already used when it picks heads. Thanks to Florent for the report (GitHub issue #8).
