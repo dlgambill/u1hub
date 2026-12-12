@@ -21,6 +21,23 @@
   const fmtH = h => h == null ? "?" : (h >= 100 ? Math.round(h).toLocaleString() : h.toFixed(1)) + " h";
   const fmtSpan = ms => { const m = Math.round(ms / 60000); if (m < 60) return m + " min"; const h = Math.round(m / 60); if (h < 48) return h + " h"; return Math.round(h / 24) + " days"; };
   const every = t => [t.every_hours ? t.every_hours + " print h" : "", t.every_days ? t.every_days + " days" : ""].filter(Boolean).join(" or ");
+  // A timestamp as a datetime-local value (local time, to the minute).
+  const localInput = ts => { const d = new Date(ts), z = n => String(n).padStart(2, "0"); return d.getFullYear() + "-" + z(d.getMonth() + 1) + "-" + z(d.getDate()) + "T" + z(d.getHours()) + ":" + z(d.getMinutes()); };
+  // When + print hours, shared by the add and edit forms (2.54.0). Only one
+  // inline form is open at a time, so one pair of ids serves both. Each box
+  // keeps what it started with in data-default; only a box the person changed
+  // is sent, so an untouched add form still gets the Hub's own "now" and hours.
+  const whenHoursRow = (at, hours) => {
+    const a = localInput(at), h = hours == null ? "" : String(hours);
+    return '<div class="r"><label>When <input class="field" id="lgb-xa" type="datetime-local" max="' + localInput(Date.now() + 60000) + '" value="' + a + '" data-default="' + a + '"></label>' +
+      '<label>at <input class="field num" id="lgb-xh" type="number" min="0" step="any" placeholder="?" value="' + esc(h) + '" data-default="' + esc(h) + '"> print hours</label></div>';
+  };
+  function changedWhenHours(body) {
+    const a = EL.querySelector("#lgb-xa"), h = EL.querySelector("#lgb-xh");
+    if (a && a.value && a.value !== a.dataset.default) body.at = new Date(a.value).getTime();
+    if (h && h.value.trim() !== h.dataset.default) body.hours = h.value.trim();
+    return body;
+  }
   const SOURCES = { firmware: "from the printer", "maintenance-mode": "out of service", schedule: "scheduled", you: "" };
   // Starting points only. Upkeep intervals differ by printer and by how hard
   // it is run; the note under them says so.
@@ -67,6 +84,8 @@
       ".lgb-form .field{flex:1 1 160px; min-width:0;}",
       ".lgb-form input.num{flex:0 0 90px;}",
       ".lgb-form label{font-size:12px; color:var(--ink-dim); display:flex; gap:6px; align-items:center;}",
+      // the edit form opens inside its entry, below the text and the buttons
+      ".lgb-row .lgb-edit{flex:1 1 100%; margin:6px 0 0;}",
       ".lgb-inline{display:flex; gap:6px; flex:1 1 100%; flex-wrap:wrap; margin-top:6px;}",
       ".lgb-inline .field{flex:1 1 200px; min-width:0;}",
       ".lgb-sugg{display:flex; flex-wrap:wrap; gap:6px;} .lgb-sugg .btn{font-size:11px; padding:3px 8px;}",
@@ -94,6 +113,11 @@
     el.addEventListener("change", e => {
       if (e.target.id === "lgb-fp") { F.printer = e.target.value; renderLogList(); }
       if (e.target.id === "lgb-fk") { F.kind = e.target.value; renderLogList(); }
+      // A new entry's hours follow the printer picked, until the person types their own.
+      if (e.target.id === "lgb-ep") {
+        const h = EL.querySelector("#lgb-xh"), p = DATA && DATA.printers[+e.target.value];
+        if (h && h.value.trim() === h.dataset.default) { h.value = h.dataset.default = p && p.hours != null ? String(p.hours) : ""; }
+      }
     });
     el.addEventListener("keydown", e => {
       if (e.key === "Enter" && e.target.matches("input.field") && e.target.closest("[data-enter]")) { e.preventDefault(); e.target.closest("[data-enter]").querySelector("[data-go]").click(); }
@@ -143,9 +167,11 @@
     const box = EL.querySelector("#lgb-log");
     if (!box) return;
     const head = '<div class="lgb-sec">Log<span class="sp"></span><button class="btn ghost" data-open="entry">+ Add entry</button></div>';
+    const pSel = F.printer || (DATA.printers[0] ? 0 : "");
     const form = OPEN === "entry" ? '<div class="lgb-form" data-enter>' +
-      '<div class="r"><select class="field" id="lgb-ep">' + printerOpts(F.printer || (DATA.printers[0] ? 0 : "")) + '</select>' +
+      '<div class="r"><select class="field" id="lgb-ep">' + printerOpts(pSel) + '</select>' +
       '<select class="field" id="lgb-ek"><option value="issue">Issue</option><option value="maintenance">Maintenance</option><option value="note">Note</option></select></div>' +
+      whenHoursRow(Date.now(), (DATA.printers[+pSel] || {}).hours) +
       '<input class="field" id="lgb-ew" placeholder="What happened (e.g. clog on nozzle 2, layer shift at 40 mm)">' +
       '<input class="field" id="lgb-ef" placeholder="What fixed it (leave blank if it is still open)">' +
       '<div class="r"><button class="btn primary" data-go data-addentry>Save</button><button class="btn ghost" data-close>Cancel</button><span class="lgb-msg" id="lgb-emsg"></span></div></div>' : "";
@@ -165,20 +191,30 @@
     const rows = list.slice(0, 300).map(e => {
       const src = SOURCES[e.source] || "";
       const away = e.source === "maintenance-mode" ? (e.back_at ? " · back in service after " + fmtSpan(e.back_at - e.at) : " · still out of service") : "";
-      const fixKey = "fix:" + e.id, rmKey = "rm:" + e.id;
+      const fixKey = "fix:" + e.id, rmKey = "rm:" + e.id, editKey = "edit:" + e.id;
+      // Edit anything about an entry, its date and print hours included (2.54.0).
+      const edit = OPEN === editKey ? '<div class="lgb-form lgb-edit" data-enter>' +
+        '<div class="r"><select class="field" id="lgb-ek2">' + ["issue", "maintenance", "note"].map(k => '<option value="' + k + '"' + (e.kind === k ? " selected" : "") + ">" + k.charAt(0).toUpperCase() + k.slice(1) + "</option>").join("") + "</select></div>" +
+        '<input class="field" id="lgb-ew2" placeholder="What happened" value="' + esc(e.what) + '">' +
+        '<input class="field" id="lgb-ef2" placeholder="What fixed it (leave blank if it is still open)" value="' + esc(e.fix || "") + '">' +
+        whenHoursRow(e.at, e.hours) +
+        '<div class="r"><button class="btn primary" data-go data-saveedit="' + esc(e.id) + '">Save</button><button class="btn ghost" data-close>Cancel</button><span class="lgb-msg" id="lgb-emsg2"></span></div></div>' : "";
       const fix = e.fix ? '<div class="fix"><b>Fix:</b> ' + esc(e.fix) + "</div>"
-        : (e.kind === "issue" ? (OPEN === fixKey
+        : (e.kind === "issue" && OPEN !== editKey ? (OPEN === fixKey
             ? '<div class="lgb-inline" data-enter><input class="field" id="lgb-fx" placeholder="What fixed it"><button class="btn primary" data-go data-savefix="' + esc(e.id) + '">Save</button><button class="btn ghost" data-close>Cancel</button></div>'
             : '<div class="fix"><a href="#" data-open="' + esc(fixKey) + '">' + (e.source === "maintenance-mode" && e.back_at ? "What fixed it?" : "Add the fix") + "</a></div>") : "");
       return '<div class="lgb-row"><div class="lgb-main"><div class="t">' + esc(e.what) + '</div><div class="s">' + fmtDate(e.at) + " · " + esc(e.name || "") +
         (e.hours != null ? " · at " + fmtH(e.hours) : "") + (src ? " · " + src : "") + away + (e.file ? " · " + esc(String(e.file).replace(/\.gcode$/i, "")) : "") + "</div>" + fix + "</div>" +
         '<div class="acts"><span class="lgb-pill ' + e.kind + '">' + e.kind + "</span>" +
-        (OPEN === rmKey ? '<button class="btn ghost danger" data-rm="' + esc(e.id) + '">Delete it</button><button class="btn ghost" data-close>Keep</button>' : '<button class="btn ghost" data-open="' + esc(rmKey) + '" title="Delete this entry" aria-label="Delete">×</button>') +
-        "</div></div>";
+        (OPEN === rmKey ? '<button class="btn ghost danger" data-rm="' + esc(e.id) + '">Delete it</button><button class="btn ghost" data-close>Keep</button>'
+          : '<button class="btn ghost" data-open="' + esc(editKey) + '" title="Edit this entry: what, fix, date, print hours">Edit</button>' +
+            '<button class="btn ghost" data-open="' + esc(rmKey) + '" title="Delete this entry" aria-label="Delete">×</button>') +
+        "</div>" + edit + "</div>";
     }).join("");
     box.innerHTML = (rows || '<div class="lgb-empty">' + (DATA.entries.length ? "Nothing matches." : "Nothing logged yet. Pauses the printers report land here by themselves, and so does any printer you take out of service.") + "</div>") +
       (list.length > 300 ? '<div class="lgb-empty">Showing the newest 300 of ' + list.length + ".</div>" : "");
     if (OPEN && OPEN.startsWith("fix:")) focusSoon("#lgb-fx");
+    if (OPEN && OPEN.startsWith("edit:")) focusSoon("#lgb-ew2");
   }
   function renderSched() {
     const box = EL.querySelector("#lgb-sched");
@@ -206,11 +242,11 @@
   const val = id => { const x = EL.querySelector(id); return x ? (x.type === "checkbox" ? x.checked : x.value) : ""; };
 
   async function onClick(e) {
-    const a = e.target.closest("[data-open],[data-close],[data-refresh],[data-done],[data-savefix],[data-rm],[data-trm],[data-addentry],[data-addtask],[data-sugg]");
+    const a = e.target.closest("[data-open],[data-close],[data-refresh],[data-done],[data-savefix],[data-saveedit],[data-rm],[data-trm],[data-addentry],[data-addtask],[data-sugg]");
     if (!a) return;
     e.preventDefault();
     const d = a.dataset;
-    if (d.open != null) { OPEN = OPEN === d.open ? null : d.open; render(); return; }
+    if (d.open != null) { OPEN = OPEN === d.open ? null : d.open; render(); if (OPEN === "entry") fillUnknownHours(); return; }
     if (d.close != null) { OPEN = null; render(); return; }
     if (d.refresh != null) { a.textContent = "asking…"; await load(true); return; }
     if (d.sugg != null) {
@@ -224,8 +260,21 @@
     else if (d.rm != null) r = await jpost("/api/logbook/entries/remove", { id: d.rm });
     else if (d.trm != null) r = await jpost("/api/logbook/tasks/remove", { id: d.trm });
     else if (d.addentry != null) {
-      r = await jpost("/api/logbook/entries", { printer: +val("#lgb-ep"), kind: val("#lgb-ek"), what: val("#lgb-ew"), fix: val("#lgb-ef") });
+      r = await jpost("/api/logbook/entries", changedWhenHours({ printer: +val("#lgb-ep"), kind: val("#lgb-ek"), what: val("#lgb-ew"), fix: val("#lgb-ef") }));
       if (!r.ok) { EL.querySelector("#lgb-emsg").textContent = r.d.error || "Could not save"; return; }
+    } else if (d.saveedit != null) {
+      const en = DATA.entries.find(x => x.id === d.saveedit);
+      if (!en) return;
+      const body = changedWhenHours({ id: en.id });
+      const what = val("#lgb-ew2").trim(), fix = val("#lgb-ef2").trim(), kind = val("#lgb-ek2");
+      if (!what) { EL.querySelector("#lgb-emsg2").textContent = "Say what happened"; return; }
+      if (what !== en.what) body.what = what;
+      if (fix !== (en.fix || "")) body.fix = fix;
+      if (kind !== en.kind) body.kind = kind;
+      if (Object.keys(body).length > 1) {
+        r = await jpost("/api/logbook/entries/update", body);
+        if (!r.ok) { EL.querySelector("#lgb-emsg2").textContent = r.d.error || "Could not save"; return; }
+      }
     } else if (d.addtask != null) {
       const p = val("#lgb-tp");
       r = await jpost("/api/logbook/tasks", { title: val("#lgb-tt"), printer: p === "all" ? "all" : +p, every_hours: val("#lgb-th"), every_days: val("#lgb-td"), due_now: val("#lgb-tn") });
@@ -235,6 +284,21 @@
     OPEN = null;
     await load(false);
     if (typeof window.loadFleet === "function") window.loadFleet();   // the card's due line
+  }
+  // The add form opened before the Hub had read a printer's hours (just
+  // started, or printers just added): ask now, and fill the box in place -
+  // no redraw, so nothing being typed is lost - unless the person has
+  // already put their own number in.
+  async function fillUnknownHours() {
+    if (!DATA || !DATA.printers.some(p => p.hours == null)) return;
+    const d = await jget("/api/logbook?refresh=1");
+    if (!d || !DATA) return;
+    DATA.printers = d.printers;
+    const h = EL.querySelector("#lgb-xh"), sel = EL.querySelector("#lgb-ep");
+    if (OPEN !== "entry" || !h || !sel || h.value.trim() !== h.dataset.default) return;
+    const p = DATA.printers[+sel.value];
+    h.value = h.dataset.default = p && p.hours != null ? String(p.hours) : "";
+    renderHead();
   }
   function alertInline(msg) { const m = document.createElement("div"); m.className = "lgb-msg"; m.textContent = msg; EL.querySelector("#lgb-due").prepend(m); setTimeout(() => m.remove(), 5000); }
 
